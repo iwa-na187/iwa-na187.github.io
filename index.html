@@ -1,449 +1,129 @@
-
 <!doctype html>
 <html lang="ja">
 <head>
-  <meta charset="utf-8">
-
-  <meta name="viewport"
-    content="width=device-width, initial-scale=1,
-    viewport-fit=cover, user-scalable=no">
-
-  <meta name="apple-mobile-web-app-capable"
-    content="yes">
-
-  <meta name="apple-mobile-web-app-status-bar-style"
-    content="black-translucent">
-
-  <meta name="mobile-web-app-capable"
-    content="yes">
-
-  <meta name="theme-color" content="#000000">
-
-  <title>Overlap</title>
-
-  <style>
-    html, body {
-      width: 100%;
-      height: 100%;
-      margin: 0;
-      overflow: hidden;
-      background: #000;
-    }
-
-    body {
-      position: fixed;
-      inset: 0;
-      touch-action: none;
-      -webkit-user-select: none;
-      user-select: none;
-      -webkit-touch-callout: none;
-      overscroll-behavior: none;
-    }
-
-    #color {
-      position: absolute;
-      inset: 0;
-      background: #000;
-    }
-
-    #glow {
-      position: absolute;
-      inset: 0;
-      pointer-events: none;
-      mix-blend-mode: screen;
-      opacity: 0;
-    }
-
-    #start {
-      position: absolute;
-      inset: 0;
-      display: grid;
-      place-items: center;
-      width: 100%;
-      height: 100%;
-      padding: 24px;
-      box-sizing: border-box;
-      border: 0;
-      background: #000;
-      color: #fff;
-      font: 14px/1.8 -apple-system,
-        BlinkMacSystemFont, sans-serif;
-      letter-spacing: .12em;
-      text-align: center;
-      cursor: pointer;
-    }
-
-    #start[hidden] {
-      display: none;
-    }
-  </style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#000000">
+<title>Overlap</title>
+<style>
+*{box-sizing:border-box} html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#000;touch-action:none;overscroll-behavior:none;-webkit-user-select:none;user-select:none} canvas{position:fixed;inset:0;width:100%;height:100%;display:block} #start{position:fixed;inset:0;display:grid;place-content:center;text-align:center;background:#000;color:#aaa;font:14px system-ui;gap:18px;padding:24px} button{background:#111;color:#eee;border:1px solid #555;border-radius:8px;padding:14px 28px;font:inherit} #start[hidden]{display:none} #debug{position:fixed;top:12px;left:12px;color:#aaa;font:12px monospace;pointer-events:none;white-space:pre} 
+</style>
 </head>
-
 <body>
-
-  <div id="color"></div>
-  <div id="glow"></div>
-
-  <button id="start" type="button">
-    画面をタップして開始
-  </button>
-
-  <script>
-
-    const color = document.getElementById('color');
-    const glow = document.getElementById('glow');
-    const start = document.getElementById('start');
-
-
-    // =====================================
-    // 演出パラメータ
-    // =====================================
-
-    // 最大傾き角度
-    const MAX_ANGLE = 60;
-
-    // 水平付近を完全な黒にする範囲
-    const DEAD_ZONE = 0.5;
-
-    // 傾きへの追従速度
-    const SMOOTHING = 0.45;
-
-    // 発光の感度
-    const LIGHT_POWER = 0.3;
-
-    // 色相の変化幅
-    const HUE_RANGE = 280;
-
-    // 使用するセンサーの軸
-    // 回転方向に応じて beta / gamma を変更
-    const AXIS = 'beta';
-
-
-    // =====================================
-    // 状態管理
-    // =====================================
-
-    let neutral = null;
-    let target = 0;
-    let current = 0;
-    let lastAngle = null;
-    let started = false;
-    let pressTimer = null;
-    let wakeLock = null;
-
-
-    function clamp(x, lo, hi) {
-      return Math.max(lo, Math.min(hi, x));
+<canvas id="screen"></canvas>
+<div id="start"><button id="go">START</button><span id="message">端末を水平にして開始</span><button id="demo">センサーなしで試す</button></div>
+<div id="debug" hidden></div>
+<script>
+'use strict';
+// 全端末共通の設定。通信・端末番号は不要。
+const C={
+  AXIS:'beta', // 長辺を軸に回転する場合は gamma を試す
+  SIGN:1, MAX_ANGLE:60, BLACK_ZONE:0.8,
+  START_ANGLE:2.5, START_SPEED:15,
+  STOP_SPEED:3, STOP_CHANGE:1.2, STOP_TIME:3,
+  LINE_FADE:1.5, END_FADE:3, RESET_TIME:90,
+  PARTICLES:220, DEBUG:false
+};
+const canvas=document.querySelector('#screen'),ctx=canvas.getContext('2d',{alpha:false});
+const start=document.querySelector('#start'),message=document.querySelector('#message'),debug=document.querySelector('#debug');
+const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+const mix=(a,b,t)=>a+(b-a)*t;
+const smooth=t=>{t=clamp(t,0,1);return t*t*(3-2*t)};
+const delta=(a,b)=>((a-b+540)%360)-180;
+let W=0,H=0,D=1;
+function resize(){W=innerWidth;H=innerHeight;D=Math.min(devicePixelRatio||1,2);canvas.width=Math.round(W*D);canvas.height=Math.round(H*D);ctx.setTransform(D,0,0,D,0,0)}
+addEventListener('resize',resize);resize();
+let running=false,demo=false,zero=null,raw=0,angle=0,speed=0,previous=0,lastSensor=0,hasSensor=false,calibrating=false;
+let state='dark',entered=0,quiet=0,restAngle=0,restMin=0,restMax=0,particles=[],fadeAngle=0;
+let lastFrame=0,raf=0;
+function sensor(e){
+  const v=e[C.AXIS];if(!Number.isFinite(v))return;
+  const now=performance.now();hasSensor=true;
+  if(zero===null){zero=v;previous=0;lastSensor=now;return}
+  raw=C.SIGN*delta(v,zero);
+  const dt=(now-lastSensor)/1000;
+  if(dt>0.004&&dt<0.5){const velocity=delta(raw,previous)/dt;speed=mix(speed,velocity,1-Math.exp(-dt/0.09))}else speed=0;
+  previous=raw;lastSensor=now;
+}
+function change(next,now){state=next;entered=now;quiet=0;restAngle=angle;restMin=restMax=angle;if(next==='particles')spawn();if(next==='dark')particles=[];if(next==='colorToLine')fadeAngle=angle;}
+function spawn(){particles=Array.from({length:C.PARTICLES},()=>({x:Math.random(),y:.5+(Math.random()-.5)*.008,vx:(Math.random()-.5)*.18,vy:(Math.random()-.5)*.12,r:.5+Math.random()*1.4,h:Math.random()*45-22,opacity:.45+Math.random()*.55}))}
+function color(a){const t=clamp(a/C.MAX_ANGLE,-1,1);const light=55*Math.pow(clamp((Math.abs(a)-C.BLACK_ZONE)/(C.MAX_ANGLE-C.BLACK_ZONE),0,1),.72);const hue=t<0?mix(235,185,-t):mix(235,325,t);return `hsl(${hue},100%,${light}%)`}
+function black(){ctx.globalAlpha=1;ctx.fillStyle='#000';ctx.fillRect(0,0,W,H)}
+function line(a,alpha=1){const y=H*(.5+.40*clamp(a/C.MAX_ANGLE,-1,1));ctx.globalAlpha=alpha;ctx.fillStyle='#f0f7ff';ctx.fillRect(0,y-0.75,W,1.5);ctx.globalAlpha=1}
+function drawParticles(dt,alpha){
+  const tilt=clamp(angle/C.MAX_ANGLE,-1,1),v=clamp(speed/180,-1,1);
+  for(const p of particles){
+    p.vy+=(tilt*.95+v*.45+(0.5-p.y)*1.5)*dt;
+    p.vx+=(Math.random()-.5)*.35*dt;
+    p.vx*=Math.exp(-dt*1.1);p.vy*=Math.exp(-dt*1.0);
+    p.x+=p.vx*dt;p.y+=p.vy*dt;
+    if(p.x<0||p.x>1){p.x=clamp(p.x,0,1);p.vx*=-.65}
+    if(p.y<.015||p.y>.985){p.y=clamp(p.y,.015,.985);p.vy*=-.65}
+    ctx.globalAlpha=alpha*p.opacity;ctx.fillStyle=`hsl(${235+tilt*85+p.h},100%,83%)`;
+    ctx.beginPath();ctx.arc(p.x*W,p.y*H,p.r,0,Math.PI*2);ctx.fill();
+  }ctx.globalAlpha=1;
+}
+function frame(now){
+  if(!running)return;
+  const dt=Math.min(.05,Math.max(.001,(now-lastFrame)/1000||.016));lastFrame=now;
+  angle=mix(angle,raw,1-Math.exp(-dt/.065));
+  const fresh=demo||now-lastSensor<500;
+  const moving=fresh&&(Math.abs(angle-restAngle)>C.START_ANGLE||Math.abs(speed)>C.START_SPEED);
+  const active=['color','lineMove','particles'].includes(state);
+  if(active){
+    if(!fresh||Math.abs(speed)>C.STOP_SPEED){quiet=0;restMin=restMax=angle}
+    else {restMin=Math.min(restMin,angle);restMax=Math.max(restMax,angle);if(restMax-restMin>C.STOP_CHANGE){quiet=0;restMin=restMax=angle}else quiet+=dt}
+    if(quiet>=C.STOP_TIME){change(state==='color'?'colorToLine':state==='lineMove'?'lineReturn':'particleFade',now)}
+  }else if(state==='dark'&&moving)change('color',now);
+  else if(state==='lineWait1'&&moving)change('lineMove',now);
+  else if(state==='lineWait2'&&moving)change('particles',now);
+  else if((state==='lineWait1'||state==='lineWait2')&&(now-entered)/1000>C.RESET_TIME)change('dark',now);
+  let t=(now-entered)/1000;
+  if(state==='colorToLine'&&t>=C.LINE_FADE)change('lineWait1',now);
+  if(state==='lineReturn'&&t>=C.LINE_FADE)change('lineWait2',now);
+  if(state==='particleFade'&&t>=C.END_FADE)change('dark',now);
+  t=(now-entered)/1000;black();
+  switch(state){
+    case 'color':ctx.fillStyle=color(angle);ctx.fillRect(0,0,W,H);break;
+    case 'colorToLine':{const f=smooth(t/C.LINE_FADE);ctx.globalAlpha=1-f;ctx.fillStyle=color(fadeAngle);ctx.fillRect(0,0,W,H);ctx.globalAlpha=1;line(0,f);break}
+    case 'lineWait1':case 'lineWait2':line(0);break;
+    case 'lineMove':line(angle);break;
+    case 'lineReturn':line(mix(restAngle,0,smooth(t/C.LINE_FADE)));break;
+    case 'particles':drawParticles(dt,1);break;
+    case 'particleFade':drawParticles(dt,1-smooth(t/C.END_FADE));break;
+  }
+  debug.hidden=!C.DEBUG;if(C.DEBUG)debug.textContent=`${state}\nangle ${angle.toFixed(1)}°\nspeed ${speed.toFixed(1)}°/s\nquiet ${quiet.toFixed(1)}s`;
+  raf=requestAnimationFrame(frame);
+}
+async function begin(isDemo){
+  if(running||calibrating)return;calibrating=true;demo=isDemo;
+  try{
+    if(!demo){
+      if(!window.DeviceOrientationEvent)throw Error('傾きセンサーが利用できません');
+      if(typeof DeviceOrientationEvent.requestPermission==='function'){
+        const permission=await DeviceOrientationEvent.requestPermission();if(permission!=='granted')throw Error('センサーの許可が必要です');
+      }
+      zero=null;hasSensor=false;addEventListener('deviceorientation',sensor);
+      message.textContent='水平のままお待ちください…';
+      await new Promise(r=>setTimeout(r,1000));
+      if(!hasSensor)throw Error('センサーを取得できません。HTTPSとSafariの設定を確認してください');
+      zero=zero+C.SIGN*raw; // 現在の角度を水平基準にする
     }
-
-
-    // =====================================
-    // 傾きセンサー
-    // =====================================
-
-    function updateTilt(event) {
-
-      const angle = event[AXIS];
-
-      if (angle == null || !Number.isFinite(angle)) {
-        return;
-      }
-
-      lastAngle = angle;
-
-      // 開始時の角度を水平位置として記録
-      if (neutral === null) {
-        neutral = angle;
-      }
-
-      let delta = angle - neutral;
-
-      // ±180度の境界をまたぐ場合の補正
-      delta =
-        ((delta + 180) % 360 + 360) % 360 - 180;
-
-      // ±60度の範囲に制限
-      target = clamp(
-        delta,
-        -MAX_ANGLE,
-        MAX_ANGLE
-      );
-    }
-
-
-    // =====================================
-    // グラデーション描画
-    // =====================================
-
-    function animate() {
-
-      // 傾きに滑らかに追従
-      current += (target - current) * SMOOTHING;
-
-      const magnitude = Math.abs(current);
-
-
-      // 水平時は完全な黒
-
-      if (magnitude <= DEAD_ZONE) {
-
-        color.style.background = '#000000';
-        glow.style.opacity = '0';
-
-      } else {
-
-        // 傾きを0〜1に正規化
-        const t = clamp(
-          (magnitude - DEAD_ZONE) /
-          (MAX_ANGLE - DEAD_ZONE),
-          0,
-          1
-        );
-
-
-        // わずかな傾きでも強く発光
-        const energy = Math.pow(t, LIGHT_POWER);
-
-        // 色彩の非線形な変化
-        const intensity = Math.pow(t, 0.7);
-
-
-        // 傾きの方向によって異なる色相
-
-        let hue;
-
-        if (current > 0) {
-
-          hue = 225 - HUE_RANGE * intensity;
-
-        } else {
-
-          hue = 270 + 155 * intensity;
-
-        }
-
-
-        // グラデーションの方向を回転
-
-        const direction = 135 + current * 2;
-
-
-        // ネオンカラーを生成
-
-        const c1 =
-          `hsl(${hue + 75}, 100%, ${energy * 22}%)`;
-
-        const c2 =
-          `hsl(${hue}, 100%, ${energy * 53}%)`;
-
-        const c3 =
-          `hsl(${hue - 65}, 100%, ${energy * 55}%)`;
-
-        const c4 =
-          `hsl(${hue + 145}, 100%, ${energy * 46}%)`;
-
-
-        // 画面全体のグラデーション
-
-        color.style.background = `
-          linear-gradient(
-            ${direction}deg,
-            ${c1} 0%,
-            ${c2} 30%,
-            ${c3} 65%,
-            ${c4} 100%
-          )
-        `;
-
-
-        // 傾きに応じて光の中心が移動
-
-        const x = 50 + current * 0.7;
-        const y = 50 - current * 0.7;
-
-
-        // 発光感のあるグラデーションを重ねる
-
-        glow.style.background = `
-          radial-gradient(
-            ellipse at ${x}% ${y}%,
-            hsl(
-              ${hue - 35},
-              100%,
-              ${energy * 65}%
-            ),
-            transparent 65%
-          )
-        `;
-
-        glow.style.opacity = '0.85';
-
-      }
-
-      requestAnimationFrame(animate);
-    }
-
-    animate();
-
-
-    // =====================================
-    // スリープ防止
-    // =====================================
-
-    async function keepAwake() {
-
-      try {
-
-        if ('wakeLock' in navigator) {
-
-          wakeLock = await navigator.wakeLock
-            .request('screen');
-
-        }
-
-      } catch (e) {
-
-        console.log('Wake Lock unavailable');
-
-      }
-    }
-
-
-    document.addEventListener(
-      'visibilitychange',
-      () => {
-
-        if (
-          document.visibilityState === 'visible'
-          && started
-        ) {
-          keepAwake();
-        }
-
-      }
-    );
-
-
-    // =====================================
-    // センサーの開始
-    // =====================================
-
-    async function begin() {
-
-      if (started) return;
-
-      try {
-
-        if (
-          typeof DeviceOrientationEvent === 'undefined'
-        ) {
-
-          start.textContent =
-            '傾きセンサーに対応していません';
-
-          return;
-        }
-
-
-        // iPhoneのセンサー使用許可
-
-        if (
-          typeof DeviceOrientationEvent.requestPermission
-          === 'function'
-        ) {
-
-          const result =
-            await DeviceOrientationEvent.requestPermission();
-
-          if (result !== 'granted') {
-
-            start.textContent =
-              '傾きセンサーの許可が必要です。タップして再試行';
-
-            return;
-          }
-
-        }
-
-
-        window.addEventListener(
-          'deviceorientation',
-          updateTilt,
-          true
-        );
-
-        started = true;
-        start.hidden = true;
-
-        keepAwake();
-
-
-      } catch (e) {
-
-        start.textContent =
-          'センサーを開始できません。HTTPSで開いて再試行してください';
-
-      }
-    }
-
-    start.addEventListener('click', begin);
-
-
-    // =====================================
-    // 長押しで水平位置を再設定
-    // =====================================
-
-    document.body.addEventListener(
-      'touchstart',
-      () => {
-
-        if (!started) return;
-
-        clearTimeout(pressTimer);
-
-        pressTimer = setTimeout(() => {
-
-          if (lastAngle !== null) {
-
-            neutral = lastAngle;
-            target = 0;
-            current = 0;
-
-            color.style.background = '#000000';
-            glow.style.opacity = '0';
-
-          }
-
-        }, 1200);
-
-      },
-      { passive: true }
-    );
-
-
-    document.body.addEventListener(
-      'touchend',
-      () => clearTimeout(pressTimer),
-      { passive: true }
-    );
-
-    document.body.addEventListener(
-      'touchcancel',
-      () => clearTimeout(pressTimer),
-      { passive: true }
-    );
-
-    document.body.addEventListener(
-      'touchmove',
-      () => clearTimeout(pressTimer),
-      { passive: true }
-    );
-
-    document.addEventListener(
-      'contextmenu',
-      event => event.preventDefault()
-    );
-
-  </script>
+    raw=angle=speed=previous=0;lastSensor=performance.now();running=true;start.hidden=true;lastFrame=performance.now();change('dark',lastFrame);raf=requestAnimationFrame(frame);
+  }catch(e){removeEventListener('deviceorientation',sensor);message.textContent=e.message}finally{calibrating=false}
+}
+document.querySelector('#go').onclick=()=>begin(false);
+document.querySelector('#demo').onclick=()=>begin(true);
+// PC・センサーなしの確認用。画面を上下にドラッグし、離すと水平に戻る。
+function demoAngle(a){const now=performance.now();speed=(a-raw)/Math.max(.016,(now-lastSensor)/1000);raw=a;lastSensor=now;setTimeout(()=>{if(performance.now()-lastSensor>=100)speed=0},120)}
+canvas.addEventListener('pointerdown',e=>{if(demo){canvas.setPointerCapture(e.pointerId);demoAngle(clamp((e.clientY/H-.5)*120,-60,60))}});
+canvas.addEventListener('pointermove',e=>{if(demo&&canvas.hasPointerCapture(e.pointerId))demoAngle(clamp((e.clientY/H-.5)*120,-60,60))});
+for(const ev of ['pointerup','pointercancel'])canvas.addEventListener(ev,()=>{if(demo)demoAngle(0)});
+// 画面のスリープ抑制（対応ブラウザのみ）。非対応なら端末設定で自動ロックを解除。
+let lock=null;async function wake(){try{if(running&&navigator.wakeLock&&!document.hidden)lock=await navigator.wakeLock.request('screen')}catch{}}
+document.querySelector('#go').addEventListener('click',()=>setTimeout(wake,1500));document.addEventListener('visibilitychange',()=>{if(!document.hidden)wake()});
+</script>
 </body>
 </html>
