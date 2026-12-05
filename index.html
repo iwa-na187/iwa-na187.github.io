@@ -18,7 +18,7 @@
 <script>
 'use strict';
 // 全端末共通の設定。通信・端末番号は不要。
-const C={AXIS:'beta',SIGN:1,MAX_ANGLE:60,BLACK_ZONE:0.8,HUE_RANGE:220,BRIGHTNESS_ANGLE:18,DEBUG:false};
+const C={AXIS:'beta',SIGN:1,MAX_ANGLE:60,BLACK_ZONE:0.8,HUE_RANGE:60,BRIGHTNESS_ANGLE:18,DEBUG:false};
 const canvas=document.querySelector('#screen'),ctx=canvas.getContext('2d',{alpha:false});
 const start=document.querySelector('#start'),message=document.querySelector('#message'),debug=document.querySelector('#debug');
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
@@ -27,7 +27,7 @@ let raw=0,angle=0,zero=null,latest=null,running=false,demo=false,busy=false,last
 function resize(){canvas.width=innerWidth;canvas.height=innerHeight;paint(angle)}
 function paint(a){
  const magnitude=Math.abs(a);
- const hue=((240+C.HUE_RANGE*clamp(a/C.MAX_ANGLE,-1,1))%360+360)%360;
+ const hue=240+C.HUE_RANGE*clamp(a/C.MAX_ANGLE,-1,1);
  const light=50*Math.pow(clamp((magnitude-C.BLACK_ZONE)/(C.BRIGHTNESS_ANGLE-C.BLACK_ZONE),0,1),0.65);
  ctx.fillStyle=magnitude<=C.BLACK_ZONE?'#000000':`hsl(${hue},100%,${light}%)`;
  ctx.fillRect(0,0,canvas.width,canvas.height);
