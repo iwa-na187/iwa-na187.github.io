@@ -1,50 +1,370 @@
-<!doctype html>
+
+<!DOCTYPE html>
 <html lang="ja">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="theme-color" content="#000000">
-<title>Overlap</title>
-<style>
-*{box-sizing:border-box} html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#000;touch-action:none;overscroll-behavior:none;-webkit-user-select:none;user-select:none} canvas{position:fixed;inset:0;width:100%;height:100%;display:block} #start{position:fixed;inset:0;display:grid;place-content:center;text-align:center;background:#000;color:#aaa;font:14px system-ui;gap:18px;padding:24px} button{background:#111;color:#eee;border:1px solid #555;border-radius:8px;padding:14px 28px;font:inherit} #start[hidden]{display:none} #debug{position:fixed;top:12px;left:12px;color:#aaa;font:12px monospace;pointer-events:none;white-space:pre} 
-</style>
+  <meta charset="UTF-8">
+
+  <meta name="viewport"
+        content="width=device-width,
+                 initial-scale=1,
+                 maximum-scale=1,
+                 viewport-fit=cover,
+                 user-scalable=no">
+
+  <meta name="apple-mobile-web-app-capable"
+        content="yes">
+
+  <meta name="mobile-web-app-capable"
+        content="yes">
+
+  <meta name="apple-mobile-web-app-status-bar-style"
+        content="black">
+
+  <meta name="theme-color"
+        content="#000000">
+
+  <title>Overlap</title>
+
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background: #000;
+      overscroll-behavior: none;
+      touch-action: none;
+    }
+
+    body {
+      position: fixed;
+      inset: 0;
+    }
+
+    #color {
+      position: absolute;
+      inset: 0;
+      background: #000;
+      pointer-events: none;
+    }
+
+    #start {
+      position: absolute;
+      inset: 0;
+      z-index: 10;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #000;
+      color: #666;
+      font-family: sans-serif;
+      font-size: 13px;
+      letter-spacing: 0.15em;
+      cursor: pointer;
+    }
+  </style>
 </head>
+
 <body>
-<canvas id="screen"></canvas>
-<div id="start"><button id="go">START</button><span id="message">端末を水平にして開始</span><button id="demo">センサーなしで試す</button></div>
-<div id="debug" hidden></div>
-<script>
-'use strict';
-// 全端末共通の設定。通信・端末番号は不要。
-const C={AXIS:'beta',SIGN:1,MAX_ANGLE:45,BLACK_ZONE:1.5,HUE_RANGE:30,BRIGHTNESS_ANGLE:18,BRIGHTNESS_EXPONENT:1.4,SMOOTH_TIME:0.060,DEBUG:false};
-const canvas=document.querySelector('#screen'),ctx=canvas.getContext('2d',{alpha:false});
-const start=document.querySelector('#start'),message=document.querySelector('#message'),debug=document.querySelector('#debug');
-const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
-const delta=(a,b)=>((a-b+540)%360)-180;
-let raw=0,angle=0,zero=null,latest=null,running=false,demo=false,busy=false,last=0;
-function resize(){canvas.width=innerWidth;canvas.height=innerHeight;paint(angle)}
-function paint(a){
- const magnitude=Math.abs(a);
- const t=clamp(magnitude/C.MAX_ANGLE,0,1);
- const hue=a<0?180+C.HUE_RANGE*(1-t):300-C.HUE_RANGE*(1-t);
- const light=50*Math.pow(clamp((magnitude-C.BLACK_ZONE)/(C.BRIGHTNESS_ANGLE-C.BLACK_ZONE),0,1),C.BRIGHTNESS_EXPONENT);
- ctx.fillStyle=magnitude<=C.BLACK_ZONE?'#000000':`hsl(${hue},100%,${light}%)`;
- ctx.fillRect(0,0,canvas.width,canvas.height);
-}
-addEventListener('resize',resize);resize();
-function sensor(e){const v=e[C.AXIS];if(!Number.isFinite(v))return;latest=v;if(zero!==null)raw=C.SIGN*delta(v,zero)}
-function frame(now){const dt=Math.min(0.05,(now-last)/1000);last=now;angle+=(raw-angle)*(1-Math.exp(-dt/C.SMOOTH_TIME));if(Math.abs(raw)<=C.BLACK_ZONE&&Math.abs(angle)<=C.BLACK_ZONE)angle=0;paint(angle);debug.hidden=!C.DEBUG;if(C.DEBUG)debug.textContent=angle.toFixed(2)+'°';requestAnimationFrame(frame)}
-let lock=null;async function wake(){try{if(running&&navigator.wakeLock&&!document.hidden)lock=await navigator.wakeLock.request('screen')}catch{}}
-async function begin(isDemo){if(running||busy)return;busy=true;demo=isDemo;try{
- if(!demo){if(!window.DeviceOrientationEvent)throw Error('傾きセンサーが利用できません');if(typeof DeviceOrientationEvent.requestPermission==='function'&&await DeviceOrientationEvent.requestPermission()!=='granted')throw Error('センサーの許可が必要です');latest=null;addEventListener('deviceorientation',sensor);message.textContent='水平のままお待ちください…';await new Promise(r=>setTimeout(r,1000));if(latest===null)throw Error('センサーを取得できません。HTTPSとSafariの設定を確認してください');zero=latest;}
- raw=angle=0;running=true;start.hidden=true;last=performance.now();requestAnimationFrame(frame);wake();
- }catch(e){removeEventListener('deviceorientation',sensor);message.textContent=e.message}finally{busy=false}}
-document.querySelector('#go').onclick=()=>begin(false);document.querySelector('#demo').onclick=()=>begin(true);
-function drag(e){raw=clamp((e.clientY/innerHeight-.5)*2*C.MAX_ANGLE,-C.MAX_ANGLE,C.MAX_ANGLE)}
-canvas.addEventListener('pointerdown',e=>{if(demo){canvas.setPointerCapture(e.pointerId);drag(e)}});canvas.addEventListener('pointermove',e=>{if(demo&&canvas.hasPointerCapture(e.pointerId))drag(e)});for(const ev of ['pointerup','pointercancel'])canvas.addEventListener(ev,()=>{if(demo)raw=0});
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)wake()});
-</script>
+
+  <div id="color"></div>
+  <div id="start">TAP TO START</div>
+
+  <script>
+    // ==============================
+    // 設定
+    // ==============================
+
+    const MAX_ANGLE = 45;
+    const BRIGHTNESS_ANGLE = 18;
+
+    const BLACK_ZONE = 1.5;
+    const BRIGHTNESS_GAMMA = 1.4;
+
+    const SMOOTHING_TIME = 0.06;
+    const CALIBRATION_TIME = 1000;
+
+    // beta：スマホの横軸を中心とした傾き
+    // gamma：スマホの縦軸を中心とした傾き
+
+    const AXIS = "beta";
+    const INVERT = false;
+
+    // ==============================
+    // 初期化
+    // ==============================
+
+    const screen = document.getElementById("color");
+    const start = document.getElementById("start");
+
+    let rawAngle = 0;
+    let zeroAngle = 0;
+    let filteredAngle = 0;
+
+    let calibrationSum = 0;
+    let calibrationCount = 0;
+    let calibrationStart = null;
+
+    let calibrated = false;
+    let started = false;
+    let sensorReceived = false;
+
+    let lastTime = null;
+    let wakeLock = null;
+
+    function clamp(value, min, max) {
+      return Math.max(min, Math.min(max, value));
+    }
+
+    // ==============================
+    // スリープ防止
+    // ==============================
+
+    async function requestWakeLock() {
+      try {
+        if ("wakeLock" in navigator) {
+          wakeLock =
+            await navigator.wakeLock.request("screen");
+        }
+      } catch (error) {
+        console.log(error);
+      }
+    }
+
+    document.addEventListener(
+      "visibilitychange",
+      () => {
+        if (
+          document.visibilityState === "visible" &&
+          started
+        ) {
+          requestWakeLock();
+        }
+      }
+    );
+
+    // ==============================
+    // 傾きセンサー
+    // ==============================
+
+    function handleOrientation(event) {
+
+      const value =
+        AXIS === "beta"
+          ? event.beta
+          : event.gamma;
+
+      if (!Number.isFinite(value)) return;
+
+      rawAngle = value;
+      sensorReceived = true;
+
+      // 起動直後の水平位置を記録
+
+      if (!calibrated) {
+
+        const now = performance.now();
+
+        if (calibrationStart === null) {
+          calibrationStart = now;
+        }
+
+        calibrationSum += rawAngle;
+        calibrationCount++;
+
+        if (
+          now - calibrationStart >=
+          CALIBRATION_TIME
+        ) {
+          zeroAngle =
+            calibrationSum / calibrationCount;
+
+          calibrated = true;
+        }
+      }
+    }
+
+    // ==============================
+    // 色彩計算
+    // ==============================
+
+    function updateColor(angle) {
+
+      angle = clamp(
+        angle,
+        -MAX_ANGLE,
+        MAX_ANGLE
+      );
+
+      const magnitude = Math.abs(angle);
+
+      // 水平付近は完全な黒
+
+      if (magnitude <= BLACK_ZONE) {
+        screen.style.backgroundColor = "#000000";
+        return;
+      }
+
+      // 傾きによる色相変化
+
+      const t = clamp(
+        magnitude / MAX_ANGLE,
+        0,
+        1
+      );
+
+      let hue;
+
+      if (angle < 0) {
+
+        // ブルー → シアン
+        hue = 210 - 30 * t;
+
+      } else {
+
+        // バイオレット → マゼンタ
+        hue = 270 + 30 * t;
+
+      }
+
+      // 発光強度
+
+      const normalized = clamp(
+        (magnitude - BLACK_ZONE) /
+        (BRIGHTNESS_ANGLE - BLACK_ZONE),
+        0,
+        1
+      );
+
+      const brightness = Math.pow(
+        normalized,
+        BRIGHTNESS_GAMMA
+      );
+
+      // HSVの明度変化に相当するHSL値
+      // 最大発光時は鮮やかなネオンカラー
+
+      const lightness = brightness * 50;
+
+      const color =
+        `hsl(${hue}, 100%, ${lightness}%)`;
+
+      screen.style.backgroundColor = color;
+    }
+
+    // ==============================
+    // アニメーション
+    // ==============================
+
+    function animate(now) {
+
+      const dt = lastTime === null
+        ? 1 / 60
+        : clamp(
+            (now - lastTime) / 1000,
+            0,
+            0.1
+          );
+
+      lastTime = now;
+
+      if (calibrated) {
+
+        let angle = rawAngle - zeroAngle;
+
+        if (INVERT) {
+          angle *= -1;
+        }
+
+        // 時間ベースの平滑化
+
+        const alpha =
+          1 - Math.exp(-dt / SMOOTHING_TIME);
+
+        filteredAngle +=
+          (angle - filteredAngle) * alpha;
+
+        updateColor(filteredAngle);
+      }
+
+      requestAnimationFrame(animate);
+    }
+
+    // ==============================
+    // 起動
+    // ==============================
+
+    async function begin() {
+
+      if (started) return;
+
+      try {
+
+        if (
+          typeof DeviceOrientationEvent ===
+          "undefined"
+        ) {
+          start.textContent = "SENSOR UNAVAILABLE";
+          return;
+        }
+
+        // iPhoneのセンサー使用許可
+
+        if (
+          typeof DeviceOrientationEvent
+            .requestPermission === "function"
+        ) {
+
+          const permission =
+            await DeviceOrientationEvent
+              .requestPermission();
+
+          if (permission !== "granted") {
+            start.textContent = "PERMISSION REQUIRED";
+            return;
+          }
+        }
+
+        started = true;
+
+        window.addEventListener(
+          "deviceorientation",
+          handleOrientation,
+          true
+        );
+
+        start.style.display = "none";
+
+        requestWakeLock();
+        requestAnimationFrame(animate);
+
+        // センサーが取得できない場合の表示
+
+        setTimeout(() => {
+          if (!sensorReceived) {
+            start.textContent = "SENSOR UNAVAILABLE";
+            start.style.display = "flex";
+            started = false;
+          }
+        }, 3000);
+
+      } catch (error) {
+        start.textContent = "TAP TO RETRY";
+        started = false;
+      }
+    }
+
+    start.addEventListener("click", begin);
+
+  </script>
+
 </body>
 </html>
