@@ -18,7 +18,7 @@
 <script>
 'use strict';
 // 全端末共通の設定。通信・端末番号は不要。
-const C={AXIS:'beta',SIGN:1,MAX_ANGLE:60,BLACK_ZONE:0.8,HUE_RANGE:60,BRIGHTNESS_ANGLE:18,DEBUG:false};
+const C={AXIS:'beta',SIGN:1,MAX_ANGLE:45,BLACK_ZONE:1.5,HUE_RANGE:30,BRIGHTNESS_ANGLE:18,BRIGHTNESS_EXPONENT:1.4,SMOOTH_TIME:0.060,DEBUG:false};
 const canvas=document.querySelector('#screen'),ctx=canvas.getContext('2d',{alpha:false});
 const start=document.querySelector('#start'),message=document.querySelector('#message'),debug=document.querySelector('#debug');
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
@@ -27,21 +27,22 @@ let raw=0,angle=0,zero=null,latest=null,running=false,demo=false,busy=false,last
 function resize(){canvas.width=innerWidth;canvas.height=innerHeight;paint(angle)}
 function paint(a){
  const magnitude=Math.abs(a);
- const hue=240+C.HUE_RANGE*clamp(a/C.MAX_ANGLE,-1,1);
- const light=50*Math.pow(clamp((magnitude-C.BLACK_ZONE)/(C.BRIGHTNESS_ANGLE-C.BLACK_ZONE),0,1),0.65);
+ const t=clamp(magnitude/C.MAX_ANGLE,0,1);
+ const hue=a<0?180+C.HUE_RANGE*(1-t):300-C.HUE_RANGE*(1-t);
+ const light=50*Math.pow(clamp((magnitude-C.BLACK_ZONE)/(C.BRIGHTNESS_ANGLE-C.BLACK_ZONE),0,1),C.BRIGHTNESS_EXPONENT);
  ctx.fillStyle=magnitude<=C.BLACK_ZONE?'#000000':`hsl(${hue},100%,${light}%)`;
  ctx.fillRect(0,0,canvas.width,canvas.height);
 }
 addEventListener('resize',resize);resize();
 function sensor(e){const v=e[C.AXIS];if(!Number.isFinite(v))return;latest=v;if(zero!==null)raw=C.SIGN*delta(v,zero)}
-function frame(now){const dt=Math.min(0.05,(now-last)/1000);last=now;angle+=(raw-angle)*(1-Math.exp(-dt/0.035));if(Math.abs(raw)<=C.BLACK_ZONE&&Math.abs(angle)<=C.BLACK_ZONE)angle=0;paint(angle);debug.hidden=!C.DEBUG;if(C.DEBUG)debug.textContent=angle.toFixed(2)+'°';requestAnimationFrame(frame)}
+function frame(now){const dt=Math.min(0.05,(now-last)/1000);last=now;angle+=(raw-angle)*(1-Math.exp(-dt/C.SMOOTH_TIME));if(Math.abs(raw)<=C.BLACK_ZONE&&Math.abs(angle)<=C.BLACK_ZONE)angle=0;paint(angle);debug.hidden=!C.DEBUG;if(C.DEBUG)debug.textContent=angle.toFixed(2)+'°';requestAnimationFrame(frame)}
 let lock=null;async function wake(){try{if(running&&navigator.wakeLock&&!document.hidden)lock=await navigator.wakeLock.request('screen')}catch{}}
 async function begin(isDemo){if(running||busy)return;busy=true;demo=isDemo;try{
  if(!demo){if(!window.DeviceOrientationEvent)throw Error('傾きセンサーが利用できません');if(typeof DeviceOrientationEvent.requestPermission==='function'&&await DeviceOrientationEvent.requestPermission()!=='granted')throw Error('センサーの許可が必要です');latest=null;addEventListener('deviceorientation',sensor);message.textContent='水平のままお待ちください…';await new Promise(r=>setTimeout(r,1000));if(latest===null)throw Error('センサーを取得できません。HTTPSとSafariの設定を確認してください');zero=latest;}
  raw=angle=0;running=true;start.hidden=true;last=performance.now();requestAnimationFrame(frame);wake();
  }catch(e){removeEventListener('deviceorientation',sensor);message.textContent=e.message}finally{busy=false}}
 document.querySelector('#go').onclick=()=>begin(false);document.querySelector('#demo').onclick=()=>begin(true);
-function drag(e){raw=clamp((e.clientY/innerHeight-.5)*120,-60,60)}
+function drag(e){raw=clamp((e.clientY/innerHeight-.5)*2*C.MAX_ANGLE,-C.MAX_ANGLE,C.MAX_ANGLE)}
 canvas.addEventListener('pointerdown',e=>{if(demo){canvas.setPointerCapture(e.pointerId);drag(e)}});canvas.addEventListener('pointermove',e=>{if(demo&&canvas.hasPointerCapture(e.pointerId))drag(e)});for(const ev of ['pointerup','pointercancel'])canvas.addEventListener(ev,()=>{if(demo)raw=0});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)wake()});
 </script>
