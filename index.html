@@ -22,7 +22,7 @@
 
   <meta name="theme-color" content="#000000">
 
-  <title>Overlap — Line</title>
+  <title>Overlap — Afterimage</title>
 
   <style>
     * {
@@ -48,15 +48,11 @@
       inset: 0;
     }
 
-    #line {
+    canvas {
       position: absolute;
-      top: 0;
-      left: 0;
+      inset: 0;
       width: 100%;
-      height: 3px;
-      background: #fff;
-      will-change: transform;
-      pointer-events: none;
+      height: 100%;
     }
 
     #start {
@@ -77,7 +73,7 @@
 
 <body>
 
-  <div id="line"></div>
+  <canvas id="canvas"></canvas>
   <div id="start">TAP TO START</div>
 
   <script>
@@ -86,11 +82,20 @@
     // 設定
     // ==============================
 
-    const MAX_ANGLE = 30;
-    const LINE_WIDTH = 3;
+    const MAX_ANGLE = 20;
 
     const AXIS = "beta";
     const INVERT = false;
+
+    // x：横方向に移動
+    // y：縦方向に移動
+    const MOVE_AXIS = "y";
+
+    // ラインの太さ（px）
+    const LINE_WIDTH = 3;
+
+    // 残像の減衰時定数（秒）
+    const TRAIL_TIME = 0.18;
 
     const CALIBRATION_TIME = 1000;
 
@@ -99,10 +104,15 @@
     // 初期化
     // ==============================
 
-    const line = document.getElementById("line");
+    const canvas = document.getElementById("canvas");
+    const ctx = canvas.getContext("2d", {
+      alpha: false
+    });
+
     const start = document.getElementById("start");
 
-    line.style.height = `${LINE_WIDTH}px`;
+    let width = 0;
+    let height = 0;
 
     let zeroAngle = 0;
     let currentAngle = 0;
@@ -114,6 +124,10 @@
     let calibrated = false;
     let started = false;
     let starting = false;
+
+    let previousPosition = null;
+    let previousTime = null;
+
     let wakeLock = null;
 
     function clamp(value, min, max) {
@@ -122,36 +136,197 @@
 
 
     // ==============================
-    // 線の位置
+    // 画面サイズ
     // ==============================
 
-    function draw(angle) {
+    function resize() {
 
-      const normalized = clamp(
+      const dpr = window.devicePixelRatio || 1;
+
+      width = document.body.clientWidth;
+      height = document.body.clientHeight;
+
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      ctx.fillStyle = "#000";
+      ctx.fillRect(0, 0, width, height);
+
+      previousPosition = null;
+    }
+
+    window.addEventListener("resize", resize);
+
+    resize();
+
+
+    // ==============================
+    // ラインの位置
+    // ==============================
+
+    function getPosition(angle) {
+
+      const t = clamp(
         angle / MAX_ANGLE,
         -1,
         1
       );
 
-      const height = document.body.clientHeight;
+      const length =
+        MOVE_AXIS === "y" ? height : width;
 
-      const range = Math.max(
-        0,
-        height - LINE_WIDTH
-      );
-
-      const y =
-        (normalized + 1) / 2 * range;
-
-      line.style.transform =
-        `translate3d(0, ${y}px, 0)`;
+      return LINE_WIDTH / 2
+        + (t + 1) / 2
+        * Math.max(0, length - LINE_WIDTH);
     }
 
-    draw(0);
 
-    window.addEventListener("resize", () => {
-      draw(currentAngle);
-    });
+    // ==============================
+    // ラインを描画
+    // ==============================
+
+    function drawLine(position) {
+
+      ctx.fillStyle = "#ffffff";
+
+      if (MOVE_AXIS === "y") {
+
+        ctx.fillRect(
+          0,
+          position - LINE_WIDTH / 2,
+          width,
+          LINE_WIDTH
+        );
+
+      } else {
+
+        ctx.fillRect(
+          position - LINE_WIDTH / 2,
+          0,
+          LINE_WIDTH,
+          height
+        );
+      }
+    }
+
+
+    // ==============================
+    // 残像をグラデーションで補間
+    // ==============================
+
+    function drawTrail(from, to, dt) {
+
+      const distance = Math.abs(to - from);
+
+      if (distance < 0.01) return;
+
+      let gradient;
+
+      if (MOVE_AXIS === "y") {
+
+        gradient = ctx.createLinearGradient(
+          0, from,
+          0, to
+        );
+
+      } else {
+
+        gradient = ctx.createLinearGradient(
+          from, 0,
+          to, 0
+        );
+      }
+
+      const opacity =
+        Math.exp(-dt / TRAIL_TIME);
+
+      gradient.addColorStop(
+        0,
+        `rgba(255,255,255,${opacity})`
+      );
+
+      gradient.addColorStop(
+        1,
+        "rgba(255,255,255,1)"
+      );
+
+      ctx.fillStyle = gradient;
+
+      if (MOVE_AXIS === "y") {
+
+        ctx.fillRect(
+          0,
+          Math.min(from, to),
+          width,
+          distance
+        );
+
+      } else {
+
+        ctx.fillRect(
+          Math.min(from, to),
+          0,
+          distance,
+          height
+        );
+      }
+    }
+
+
+    // ==============================
+    // アニメーション
+    // ==============================
+
+    function animate(now) {
+
+      requestAnimationFrame(animate);
+
+      const dt = previousTime === null
+        ? 0
+        : (now - previousTime) / 1000;
+
+      previousTime = now;
+
+      if (!calibrated) return;
+
+      // 時間経過に応じて残像を暗くする
+      // フレームレートに依存しにくい減衰
+
+      const fade =
+        1 - Math.exp(-dt / TRAIL_TIME);
+
+      ctx.fillStyle =
+        `rgba(0,0,0,${fade})`;
+
+      ctx.fillRect(
+        0, 0, width, height
+      );
+
+      const position =
+        getPosition(currentAngle);
+
+      // ラインの移動経路を補間することで
+      // 残像が飛び飛びになるのを防ぐ
+
+      if (previousPosition !== null) {
+
+        drawTrail(
+          previousPosition,
+          position,
+          dt
+        );
+      }
+
+      // 現在のラインは常に純白
+
+      drawLine(position);
+
+      previousPosition = position;
+    }
+
+    requestAnimationFrame(animate);
 
 
     // ==============================
@@ -187,8 +362,10 @@
             calibrationSum / calibrationCount;
 
           calibrated = true;
+          currentAngle = 0;
 
-          draw(0);
+          previousPosition = null;
+
           start.style.display = "none";
         }
 
@@ -203,9 +380,6 @@
       if (INVERT) angle *= -1;
 
       currentAngle = angle;
-
-      // 傾きを直接位置に反映
-      draw(angle);
     }
 
 
@@ -235,6 +409,12 @@
     document.addEventListener(
       "visibilitychange",
       () => {
+
+        previousPosition = null;
+        previousTime = null;
+
+        ctx.fillStyle = "#000";
+        ctx.fillRect(0, 0, width, height);
 
         if (
           document.visibilityState === "visible" &&
@@ -312,7 +492,6 @@
             );
 
             started = false;
-
             start.textContent = "TAP TO RETRY";
           }
 
