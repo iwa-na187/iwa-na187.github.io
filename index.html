@@ -3,6 +3,7 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8">
+
   <meta name="viewport"
         content="width=device-width,
                  initial-scale=1,
@@ -12,20 +13,24 @@
 
   <meta name="apple-mobile-web-app-capable"
         content="yes">
+
   <meta name="mobile-web-app-capable"
         content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style"
-        content="black-translucent">
-  <meta name="theme-color" content="#000000">
 
-  <title>Overlap - Direct Motion</title>
+  <meta name="apple-mobile-web-app-status-bar-style"
+        content="black">
+
+  <meta name="theme-color"
+        content="#000000">
+
+  <title>Overlap</title>
 
   <style>
     * {
       box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
       -webkit-user-select: none;
       user-select: none;
-      -webkit-tap-highlight-color: transparent;
     }
 
     html, body {
@@ -35,8 +40,8 @@
       padding: 0;
       overflow: hidden;
       background: #000;
-      touch-action: none;
       overscroll-behavior: none;
+      touch-action: none;
     }
 
     body {
@@ -44,310 +49,487 @@
       inset: 0;
     }
 
-    canvas {
+    #color {
       position: absolute;
       inset: 0;
-      width: 100%;
-      height: 100%;
-      display: block;
+      background: #000;
+      pointer-events: none;
     }
 
     #start {
       position: absolute;
       inset: 0;
+      z-index: 10;
       display: flex;
+      flex-direction: column;
       align-items: center;
       justify-content: center;
+      gap: 16px;
       background: #000;
-      color: #777;
-      font: 13px sans-serif;
+      color: #888;
+      font-family: sans-serif;
+      font-size: 12px;
       letter-spacing: 0.15em;
-      z-index: 10;
+    }
+
+    button {
+      width: 180px;
+      padding: 16px;
+      background: transparent;
+      color: #fff;
+      border: 1px solid #555;
+      border-radius: 4px;
+      font-size: 13px;
+      letter-spacing: 0.15em;
+      cursor: pointer;
+    }
+
+    #message {
+      margin-top: 8px;
+      font-size: 10px;
+      color: #777;
     }
   </style>
 </head>
 
 <body>
 
-<canvas id="canvas"></canvas>
-<div id="start">TAP TO START</div>
+  <div id="color"></div>
 
-<script>
+  <div id="start">
+    <button id="lightButton">01 — LIGHT</button>
+    <button id="colorButton">02 — COLOR</button>
+    <div id="message">SELECT MODE</div>
+  </div>
 
-// ====================================
-// 設定
-// ====================================
+  <script>
 
-// ボールの半径（px）
-const BALL_RADIUS = 25;
+    // ==============================
+    // 共通設定
+    // ==============================
 
-// 画面端に到達する角度
-const MAX_ANGLE = 30;
+    const MAX_ANGLE = 30;
 
-// 傾きの取得軸
-const SENSOR_AXIS = "beta";
+    const SMOOTHING_TIME = 0;
+    const CALIBRATION_TIME = 1000;
 
-// 移動方向
-// "y" = 上下
-// "x" = 左右
-const MOVE_AXIS = "y";
-
-// 方向の反転
-const INVERT = false;
-
-// 水平位置のキャリブレーション（ms）
-const CALIBRATION_TIME = 1000;
+    const AXIS = "beta";
+    const INVERT = false;
 
 
-// ====================================
-// 初期化
-// ====================================
+    // ==============================
+    // MODE 1 : LIGHT
+    // ==============================
 
-const canvas = document.getElementById("canvas");
-const ctx = canvas.getContext("2d");
-const start = document.getElementById("start");
+    // 最大発光に達する角度
+    const BRIGHTNESS_ANGLE = 30;
 
-let width = 0;
-let height = 0;
+    // 水平付近の黒領域
+    const BLACK_ZONE = 1.5;
 
-let zeroAngle = 0;
-let currentAngle = 0;
-
-let calibrationSum = 0;
-let calibrationCount = 0;
-let calibrationStart = null;
-
-let calibrated = false;
-let started = false;
-let wakeLock = null;
-
-function clamp(value, min, max) {
-  return Math.max(min, Math.min(max, value));
-}
-
-function resize() {
-  const dpr = window.devicePixelRatio || 1;
-  const rect = canvas.getBoundingClientRect();
-
-  width = rect.width;
-  height = rect.height;
-
-  canvas.width = Math.round(width * dpr);
-  canvas.height = Math.round(height * dpr);
-
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-  draw(currentAngle);
-}
-
-window.addEventListener("resize", resize);
+    // 発光カーブ
+    const BRIGHTNESS_GAMMA = 1.4;
 
 
-// ====================================
-// 描画
-// ====================================
+    // ==============================
+    // MODE 2 : COLOR
+    // ==============================
 
-function draw(angle) {
+    // 色相の開始角度と終了角度
+    const HUE_START = 0;
+    const HUE_END = 300;
 
-  // 傾きを -1 ～ +1 に変換
-  const normalized = clamp(
-    angle / MAX_ANGLE,
-    -1,
-    1
-  );
+    // 彩度
+    const SATURATION = 100;
 
-  let x = width / 2;
-  let y = height / 2;
-
-  // 傾きを位置に直接反映
-  if (MOVE_AXIS === "y") {
-
-    const range = height / 2 - BALL_RADIUS;
-
-    y += normalized * range;
-
-  } else {
-
-    const range = width / 2 - BALL_RADIUS;
-
-    x += normalized * range;
-  }
-
-  // 黒背景
-  ctx.fillStyle = "#000000";
-  ctx.fillRect(0, 0, width, height);
-
-  // 白いボール
-  ctx.beginPath();
-
-  ctx.arc(
-    x,
-    y,
-    BALL_RADIUS,
-    0,
-    Math.PI * 2
-  );
-
-  ctx.fillStyle = "#ffffff";
-  ctx.fill();
-}
-
-resize();
+    // 明度
+    const COLOR_LIGHTNESS = 50;
 
 
-// ====================================
-// 傾きセンサー
-// ====================================
+    // ==============================
+    // 初期化
+    // ==============================
 
-function handleOrientation(event) {
+    const screen = document.getElementById("color");
+    const start = document.getElementById("start");
+    const message = document.getElementById("message");
 
-  const value = SENSOR_AXIS === "beta"
-    ? event.beta
-    : event.gamma;
+    let mode = "light";
 
-  if (!Number.isFinite(value)) return;
+    let rawAngle = 0;
+    let zeroAngle = 0;
+    let filteredAngle = 0;
 
-  // 起動時の水平位置を記録
-  if (!calibrated) {
+    let calibrationSum = 0;
+    let calibrationCount = 0;
+    let calibrationStart = null;
 
-    const now = performance.now();
+    let calibrated = false;
+    let started = false;
+    let starting = false;
 
-    if (calibrationStart === null) {
-      calibrationStart = now;
+    let lastTime = null;
+    let wakeLock = null;
+
+    let lastTap = 0;
+
+    function clamp(value, min, max) {
+      return Math.max(min, Math.min(max, value));
     }
 
-    calibrationSum += value;
-    calibrationCount++;
 
-    if (
-      now - calibrationStart >= CALIBRATION_TIME
-    ) {
+    // ==============================
+    // MODE 1 : 白色発光
+    // ==============================
 
-      zeroAngle =
-        calibrationSum / calibrationCount;
+    function updateLight(angle) {
 
-      calibrated = true;
-      start.style.display = "none";
-    }
+      const magnitude = Math.abs(angle);
 
-    return;
-  }
-
-  // 水平位置からの角度
-  let angle = value - zeroAngle;
-
-  // 角度の折り返しに対応
-  angle =
-    ((angle + 180) % 360 + 360) % 360 - 180;
-
-  if (INVERT) {
-    angle *= -1;
-  }
-
-  currentAngle = angle;
-
-  // 平滑化・物理演算なしで直接描画
-  draw(angle);
-}
-
-
-// ====================================
-// スリープ防止
-// ====================================
-
-async function requestWakeLock() {
-  try {
-
-    if ("wakeLock" in navigator) {
-
-      wakeLock =
-        await navigator.wakeLock.request("screen");
-    }
-
-  } catch (error) {
-    console.log(error);
-  }
-}
-
-document.addEventListener(
-  "visibilitychange",
-  () => {
-    if (
-      document.visibilityState === "visible" &&
-      started
-    ) {
-      requestWakeLock();
-    }
-  }
-);
-
-
-// ====================================
-// 起動
-// ====================================
-
-async function begin() {
-
-  if (started) return;
-
-  try {
-
-    if (typeof DeviceOrientationEvent === "undefined") {
-      start.textContent = "SENSOR UNAVAILABLE";
-      return;
-    }
-
-    if (
-      typeof DeviceOrientationEvent
-        .requestPermission === "function"
-    ) {
-
-      const permission =
-        await DeviceOrientationEvent.requestPermission();
-
-      if (permission !== "granted") {
-        start.textContent = "PERMISSION REQUIRED";
+      if (magnitude <= BLACK_ZONE) {
+        screen.style.backgroundColor = "#000000";
         return;
+      }
+
+      const normalized = clamp(
+        (magnitude - BLACK_ZONE) /
+        (BRIGHTNESS_ANGLE - BLACK_ZONE),
+        0,
+        1
+      );
+
+      const brightness = Math.pow(
+        normalized,
+        BRIGHTNESS_GAMMA
+      );
+
+      const lightness = brightness * 100;
+
+      screen.style.backgroundColor =
+        `hsl(0, 0%, ${lightness}%)`;
+    }
+
+
+    // ==============================
+    // MODE 2 : 色相グラデーション
+    // ==============================
+
+    function updateHue(angle) {
+
+      // -45° ～ +45° を 0 ～ 1 に変換
+      const t = clamp(
+        (angle + MAX_ANGLE) /
+        (MAX_ANGLE * 2),
+        0,
+        1
+      );
+
+      const hue =
+        HUE_START +
+        (HUE_END - HUE_START) * t;
+
+      screen.style.backgroundColor =
+        `hsl(${hue}, ${SATURATION}%, ${COLOR_LIGHTNESS}%)`;
+    }
+
+
+    // ==============================
+    // 描画
+    // ==============================
+
+    function render(angle) {
+
+      angle = clamp(
+        angle,
+        -MAX_ANGLE,
+        MAX_ANGLE
+      );
+
+      if (mode === "light") {
+        updateLight(angle);
+      } else {
+        updateHue(angle);
       }
     }
 
-    started = true;
 
-    start.textContent = "CALIBRATING";
+    // ==============================
+    // 傾きセンサー
+    // ==============================
 
-    window.addEventListener(
-      "deviceorientation",
-      handleOrientation,
-      true
+    function handleOrientation(event) {
+
+      const value =
+        AXIS === "beta"
+          ? event.beta
+          : event.gamma;
+
+      if (!Number.isFinite(value)) return;
+
+      rawAngle = value;
+
+      if (!calibrated) {
+
+        const now = performance.now();
+
+        if (calibrationStart === null) {
+          calibrationStart = now;
+        }
+
+        calibrationSum += rawAngle;
+        calibrationCount++;
+
+        if (
+          now - calibrationStart >=
+          CALIBRATION_TIME
+        ) {
+
+          zeroAngle =
+            calibrationSum / calibrationCount;
+
+          calibrated = true;
+          filteredAngle = 0;
+
+          render(0);
+          start.style.display = "none";
+        }
+
+        return;
+      }
+
+      // 平滑化なしの場合は直接描画
+
+      if (SMOOTHING_TIME === 0) {
+
+        let angle = rawAngle - zeroAngle;
+
+        angle =
+          ((angle + 180) % 360 + 360) % 360 - 180;
+
+        if (INVERT) angle *= -1;
+
+        filteredAngle = angle;
+
+        render(angle);
+      }
+    }
+
+
+    // ==============================
+    // 平滑化ありの場合
+    // ==============================
+
+    function animate(now) {
+
+      const dt = lastTime === null
+        ? 1 / 60
+        : clamp(
+            (now - lastTime) / 1000,
+            0,
+            0.1
+          );
+
+      lastTime = now;
+
+      if (calibrated && SMOOTHING_TIME > 0) {
+
+        let angle = rawAngle - zeroAngle;
+
+        angle =
+          ((angle + 180) % 360 + 360) % 360 - 180;
+
+        if (INVERT) angle *= -1;
+
+        const alpha =
+          1 - Math.exp(-dt / SMOOTHING_TIME);
+
+        filteredAngle +=
+          (angle - filteredAngle) * alpha;
+
+        render(filteredAngle);
+      }
+
+      if (started && SMOOTHING_TIME > 0) {
+        requestAnimationFrame(animate);
+      }
+    }
+
+
+    // ==============================
+    // ダブルタップでモード切り替え
+    // ==============================
+
+    document.body.addEventListener(
+      "pointerup",
+      () => {
+
+        if (!calibrated) return;
+
+        const now = performance.now();
+
+        if (
+          lastTap > 0 &&
+          now - lastTap < 300
+        ) {
+
+          mode =
+            mode === "light"
+              ? "color"
+              : "light";
+
+          render(filteredAngle);
+
+          lastTap = 0;
+
+        } else {
+
+          lastTap = now;
+        }
+      }
     );
 
-    requestWakeLock();
 
-    setTimeout(() => {
-      if (!calibrated) {
-        window.removeEventListener(
+    // ==============================
+    // スリープ防止
+    // ==============================
+
+    async function requestWakeLock() {
+
+      try {
+
+        if ("wakeLock" in navigator) {
+
+          if (wakeLock && !wakeLock.released) {
+            return;
+          }
+
+          wakeLock =
+            await navigator.wakeLock.request("screen");
+        }
+
+      } catch (error) {
+        console.log(error);
+      }
+    }
+
+    document.addEventListener(
+      "visibilitychange",
+      () => {
+
+        if (
+          document.visibilityState === "visible" &&
+          started
+        ) {
+          requestWakeLock();
+        }
+      }
+    );
+
+
+    // ==============================
+    // 起動
+    // ==============================
+
+    async function begin(selectedMode) {
+
+      if (started || starting) return;
+
+      starting = true;
+      mode = selectedMode;
+
+      try {
+
+        if (
+          typeof DeviceOrientationEvent ===
+          "undefined"
+        ) {
+
+          message.textContent = "SENSOR UNAVAILABLE";
+          return;
+        }
+
+        if (
+          typeof DeviceOrientationEvent
+            .requestPermission === "function"
+        ) {
+
+          const permission =
+            await DeviceOrientationEvent
+              .requestPermission();
+
+          if (permission !== "granted") {
+
+            message.textContent =
+              "PERMISSION REQUIRED";
+
+            return;
+          }
+        }
+
+        started = true;
+
+        calibrationSum = 0;
+        calibrationCount = 0;
+        calibrationStart = null;
+
+        message.textContent = "CALIBRATING";
+
+        window.addEventListener(
           "deviceorientation",
           handleOrientation,
           true
         );
 
-        calibrationStart = null;
-        calibrationSum = 0;
-        calibrationCount = 0;
+        requestWakeLock();
+
+        if (SMOOTHING_TIME > 0) {
+
+          lastTime = null;
+          requestAnimationFrame(animate);
+        }
+
+        setTimeout(() => {
+
+          if (!calibrated) {
+
+            window.removeEventListener(
+              "deviceorientation",
+              handleOrientation,
+              true
+            );
+
+            started = false;
+
+            message.textContent = "TAP TO RETRY";
+          }
+
+        }, 4000);
+
+      } catch (error) {
+
         started = false;
-        start.textContent = "TAP TO RETRY";
+        message.textContent = "TAP TO RETRY";
+
+      } finally {
+
+        starting = false;
       }
-    }, 4000);
+    }
 
-  } catch (error) {
 
-    started = false;
-    start.textContent = "TAP TO RETRY";
-  }
-}
+    document
+      .getElementById("lightButton")
+      .addEventListener("click", () => {
+        begin("light");
+      });
 
-start.addEventListener("click", begin);
+    document
+      .getElementById("colorButton")
+      .addEventListener("click", () => {
+        begin("color");
+      });
 
-</script>
+  </script>
+
 </body>
 </html>
