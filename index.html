@@ -3,7 +3,6 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8">
-
   <meta name="viewport"
         content="width=device-width,
                  initial-scale=1,
@@ -13,16 +12,13 @@
 
   <meta name="apple-mobile-web-app-capable"
         content="yes">
-
   <meta name="mobile-web-app-capable"
         content="yes">
-
   <meta name="apple-mobile-web-app-status-bar-style"
-        content="black">
-
+        content="black-translucent">
   <meta name="theme-color" content="#000000">
 
-  <title>Overlap — Afterimage</title>
+  <title>Overlap - Direct Motion</title>
 
   <style>
     * {
@@ -53,12 +49,12 @@
       inset: 0;
       width: 100%;
       height: 100%;
+      display: block;
     }
 
     #start {
       position: absolute;
       inset: 0;
-      z-index: 10;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -66,451 +62,290 @@
       color: #777;
       font: 13px sans-serif;
       letter-spacing: 0.15em;
-      cursor: pointer;
+      z-index: 10;
     }
   </style>
 </head>
 
 <body>
 
-  <canvas id="canvas"></canvas>
-  <div id="start">TAP TO START</div>
+<canvas id="canvas"></canvas>
+<div id="start">TAP TO START</div>
 
-  <script>
+<script>
 
-    // ==============================
-    // 設定
-    // ==============================
+// ====================================
+// 設定
+// ====================================
 
-    const MAX_ANGLE = 20;
+// ボールの半径（px）
+const BALL_RADIUS = 25;
 
-    const AXIS = "beta";
-    const INVERT = false;
+// 画面端に到達する角度
+const MAX_ANGLE = 30;
 
-    // x：横方向に移動
-    // y：縦方向に移動
-    const MOVE_AXIS = "y";
+// 傾きの取得軸
+const SENSOR_AXIS = "beta";
 
-    // ラインの太さ（px）
-    const LINE_WIDTH = 3;
+// 移動方向
+// "y" = 上下
+// "x" = 左右
+const MOVE_AXIS = "y";
 
-    // 残像の減衰時定数（秒）
-    const TRAIL_TIME = 0.18;
+// 方向の反転
+const INVERT = false;
 
-    const CALIBRATION_TIME = 1000;
+// 水平位置のキャリブレーション（ms）
+const CALIBRATION_TIME = 1000;
 
 
-    // ==============================
-    // 初期化
-    // ==============================
+// ====================================
+// 初期化
+// ====================================
 
-    const canvas = document.getElementById("canvas");
-    const ctx = canvas.getContext("2d", {
-      alpha: false
-    });
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+const start = document.getElementById("start");
 
-    const start = document.getElementById("start");
+let width = 0;
+let height = 0;
 
-    let width = 0;
-    let height = 0;
+let zeroAngle = 0;
+let currentAngle = 0;
 
-    let zeroAngle = 0;
-    let currentAngle = 0;
+let calibrationSum = 0;
+let calibrationCount = 0;
+let calibrationStart = null;
 
-    let calibrationSum = 0;
-    let calibrationCount = 0;
-    let calibrationStart = null;
+let calibrated = false;
+let started = false;
+let wakeLock = null;
 
-    let calibrated = false;
-    let started = false;
-    let starting = false;
+function clamp(value, min, max) {
+  return Math.max(min, Math.min(max, value));
+}
 
-    let previousPosition = null;
-    let previousTime = null;
+function resize() {
+  const dpr = window.devicePixelRatio || 1;
+  const rect = canvas.getBoundingClientRect();
 
-    let wakeLock = null;
+  width = rect.width;
+  height = rect.height;
 
-    function clamp(value, min, max) {
-      return Math.max(min, Math.min(max, value));
+  canvas.width = Math.round(width * dpr);
+  canvas.height = Math.round(height * dpr);
+
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  draw(currentAngle);
+}
+
+window.addEventListener("resize", resize);
+
+
+// ====================================
+// 描画
+// ====================================
+
+function draw(angle) {
+
+  const normalized = clamp(
+    angle / MAX_ANGLE,
+    -1,
+    1
+  );
+
+  let x = width / 2;
+  let y = height / 2;
+
+  if (MOVE_AXIS === "y") {
+
+    const range = height / 2 + BALL_RADIUS;
+
+    y += normalized * range;
+
+  } else {
+
+    const range = width / 2 + BALL_RADIUS;
+
+    x += normalized * range;
+  }
+
+  // 黒背景
+  ctx.fillStyle = "#000000";
+  ctx.fillRect(0, 0, width, height);
+
+  // 白いボール
+  ctx.beginPath();
+
+  ctx.arc(
+    x,
+    y,
+    BALL_RADIUS,
+    0,
+    Math.PI * 2
+  );
+
+  ctx.fillStyle = "#ffffff";
+  ctx.fill();
+}
+
+resize();
+
+
+// ====================================
+// 傾きセンサー
+// ====================================
+
+function handleOrientation(event) {
+
+  const value = SENSOR_AXIS === "beta"
+    ? event.beta
+    : event.gamma;
+
+  if (!Number.isFinite(value)) return;
+
+  // 起動時の水平位置を記録
+  if (!calibrated) {
+
+    const now = performance.now();
+
+    if (calibrationStart === null) {
+      calibrationStart = now;
     }
 
+    calibrationSum += value;
+    calibrationCount++;
 
-    // ==============================
-    // 画面サイズ
-    // ==============================
+    if (
+      now - calibrationStart >= CALIBRATION_TIME
+    ) {
 
-    function resize() {
+      zeroAngle =
+        calibrationSum / calibrationCount;
 
-      const dpr = window.devicePixelRatio || 1;
-
-      width = document.body.clientWidth;
-      height = document.body.clientHeight;
-
-      canvas.width = Math.round(width * dpr);
-      canvas.height = Math.round(height * dpr);
-
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-      ctx.fillStyle = "#000";
-      ctx.fillRect(0, 0, width, height);
-
-      previousPosition = null;
+      calibrated = true;
+      start.style.display = "none";
     }
 
-    window.addEventListener("resize", resize);
+    return;
+  }
 
-    resize();
+  // 水平位置からの角度
+  let angle = value - zeroAngle;
+
+  // 角度の折り返しに対応
+  angle =
+    ((angle + 180) % 360 + 360) % 360 - 180;
+
+  if (INVERT) {
+    angle *= -1;
+  }
+
+  currentAngle = angle;
+
+  // 平滑化・物理演算なしで直接描画
+  draw(angle);
+}
 
 
-    // ==============================
-    // ラインの位置
-    // ==============================
+// ====================================
+// スリープ防止
+// ====================================
 
-    function getPosition(angle) {
+async function requestWakeLock() {
+  try {
 
-      const t = clamp(
-        angle / MAX_ANGLE,
-        -1,
-        1
-      );
+    if ("wakeLock" in navigator) {
 
-      const length =
-        MOVE_AXIS === "y" ? height : width;
-
-      return LINE_WIDTH / 2
-        + (t + 1) / 2
-        * Math.max(0, length - LINE_WIDTH);
+      wakeLock =
+        await navigator.wakeLock.request("screen");
     }
 
+  } catch (error) {
+    console.log(error);
+  }
+}
 
-    // ==============================
-    // ラインを描画
-    // ==============================
+document.addEventListener(
+  "visibilitychange",
+  () => {
+    if (
+      document.visibilityState === "visible" &&
+      started
+    ) {
+      requestWakeLock();
+    }
+  }
+);
 
-    function drawLine(position) {
 
-      ctx.fillStyle = "#ffffff";
+// ====================================
+// 起動
+// ====================================
 
-      if (MOVE_AXIS === "y") {
+async function begin() {
 
-        ctx.fillRect(
-          0,
-          position - LINE_WIDTH / 2,
-          width,
-          LINE_WIDTH
-        );
+  if (started) return;
 
-      } else {
+  try {
 
-        ctx.fillRect(
-          position - LINE_WIDTH / 2,
-          0,
-          LINE_WIDTH,
-          height
-        );
-      }
+    if (typeof DeviceOrientationEvent === "undefined") {
+      start.textContent = "SENSOR UNAVAILABLE";
+      return;
     }
 
+    if (
+      typeof DeviceOrientationEvent
+        .requestPermission === "function"
+    ) {
 
-    // ==============================
-    // 残像をグラデーションで補間
-    // ==============================
+      const permission =
+        await DeviceOrientationEvent.requestPermission();
 
-    function drawTrail(from, to, dt) {
-
-      const distance = Math.abs(to - from);
-
-      if (distance < 0.01) return;
-
-      let gradient;
-
-      if (MOVE_AXIS === "y") {
-
-        gradient = ctx.createLinearGradient(
-          0, from,
-          0, to
-        );
-
-      } else {
-
-        gradient = ctx.createLinearGradient(
-          from, 0,
-          to, 0
-        );
-      }
-
-      const opacity =
-        Math.exp(-dt / TRAIL_TIME);
-
-      gradient.addColorStop(
-        0,
-        `rgba(255,255,255,${opacity})`
-      );
-
-      gradient.addColorStop(
-        1,
-        "rgba(255,255,255,1)"
-      );
-
-      ctx.fillStyle = gradient;
-
-      if (MOVE_AXIS === "y") {
-
-        ctx.fillRect(
-          0,
-          Math.min(from, to),
-          width,
-          distance
-        );
-
-      } else {
-
-        ctx.fillRect(
-          Math.min(from, to),
-          0,
-          distance,
-          height
-        );
-      }
-    }
-
-
-    // ==============================
-    // アニメーション
-    // ==============================
-
-    function animate(now) {
-
-      requestAnimationFrame(animate);
-
-      const dt = previousTime === null
-        ? 0
-        : (now - previousTime) / 1000;
-
-      previousTime = now;
-
-      if (!calibrated) return;
-
-      // 時間経過に応じて残像を暗くする
-      // フレームレートに依存しにくい減衰
-
-      const fade =
-        1 - Math.exp(-dt / TRAIL_TIME);
-
-      ctx.fillStyle =
-        `rgba(0,0,0,${fade})`;
-
-      ctx.fillRect(
-        0, 0, width, height
-      );
-
-      const position =
-        getPosition(currentAngle);
-
-      // ラインの移動経路を補間することで
-      // 残像が飛び飛びになるのを防ぐ
-
-      if (previousPosition !== null) {
-
-        drawTrail(
-          previousPosition,
-          position,
-          dt
-        );
-      }
-
-      // 現在のラインは常に純白
-
-      drawLine(position);
-
-      previousPosition = position;
-    }
-
-    requestAnimationFrame(animate);
-
-
-    // ==============================
-    // 傾きセンサー
-    // ==============================
-
-    function handleOrientation(event) {
-
-      const value =
-        AXIS === "beta"
-          ? event.beta
-          : event.gamma;
-
-      if (!Number.isFinite(value)) return;
-
-      if (!calibrated) {
-
-        const now = performance.now();
-
-        if (calibrationStart === null) {
-          calibrationStart = now;
-        }
-
-        calibrationSum += value;
-        calibrationCount++;
-
-        if (
-          now - calibrationStart >=
-          CALIBRATION_TIME
-        ) {
-
-          zeroAngle =
-            calibrationSum / calibrationCount;
-
-          calibrated = true;
-          currentAngle = 0;
-
-          previousPosition = null;
-
-          start.style.display = "none";
-        }
-
+      if (permission !== "granted") {
+        start.textContent = "PERMISSION REQUIRED";
         return;
       }
-
-      let angle = value - zeroAngle;
-
-      angle =
-        ((angle + 180) % 360 + 360) % 360 - 180;
-
-      if (INVERT) angle *= -1;
-
-      currentAngle = angle;
     }
 
+    started = true;
 
-    // ==============================
-    // スリープ防止
-    // ==============================
+    start.textContent = "CALIBRATING";
 
-    async function requestWakeLock() {
-
-      try {
-
-        if ("wakeLock" in navigator) {
-
-          if (wakeLock && !wakeLock.released) {
-            return;
-          }
-
-          wakeLock =
-            await navigator.wakeLock.request("screen");
-        }
-
-      } catch (error) {
-        console.log(error);
-      }
-    }
-
-    document.addEventListener(
-      "visibilitychange",
-      () => {
-
-        previousPosition = null;
-        previousTime = null;
-
-        ctx.fillStyle = "#000";
-        ctx.fillRect(0, 0, width, height);
-
-        if (
-          document.visibilityState === "visible" &&
-          started
-        ) {
-          requestWakeLock();
-        }
-      }
+    window.addEventListener(
+      "deviceorientation",
+      handleOrientation,
+      true
     );
 
+    requestWakeLock();
 
-    // ==============================
-    // 起動
-    // ==============================
-
-    async function begin() {
-
-      if (started || starting) return;
-
-      starting = true;
-
-      try {
-
-        if (
-          typeof DeviceOrientationEvent ===
-          "undefined"
-        ) {
-
-          start.textContent = "SENSOR UNAVAILABLE";
-          return;
-        }
-
-        if (
-          typeof DeviceOrientationEvent
-            .requestPermission === "function"
-        ) {
-
-          const permission =
-            await DeviceOrientationEvent
-              .requestPermission();
-
-          if (permission !== "granted") {
-
-            start.textContent =
-              "PERMISSION REQUIRED";
-
-            return;
-          }
-        }
-
-        calibrationSum = 0;
-        calibrationCount = 0;
-        calibrationStart = null;
-
-        started = true;
-
-        start.textContent = "CALIBRATING";
-
-        window.addEventListener(
+    setTimeout(() => {
+      if (!calibrated) {
+        window.removeEventListener(
           "deviceorientation",
           handleOrientation,
           true
         );
 
-        requestWakeLock();
-
-        setTimeout(() => {
-
-          if (!calibrated) {
-
-            window.removeEventListener(
-              "deviceorientation",
-              handleOrientation,
-              true
-            );
-
-            started = false;
-            start.textContent = "TAP TO RETRY";
-          }
-
-        }, 4000);
-
-      } catch (error) {
-
+        calibrationStart = null;
+        calibrationSum = 0;
+        calibrationCount = 0;
         started = false;
         start.textContent = "TAP TO RETRY";
-
-      } finally {
-
-        starting = false;
       }
-    }
+    }, 4000);
 
-    start.addEventListener("click", begin);
+  } catch (error) {
 
-  </script>
+    started = false;
+    start.textContent = "TAP TO RETRY";
+  }
+}
 
+start.addEventListener("click", begin);
+
+</script>
 </body>
 </html>
