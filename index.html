@@ -22,7 +22,7 @@
 
   <meta name="theme-color" content="#000000">
 
-  <title>Overlap — Contour</title>
+  <title>Overlap — Contour Lines</title>
 
   <style>
     * {
@@ -82,39 +82,24 @@
 // 設定
 // ====================================
 
-// 1：移動
-// 2：伸縮
-// 3：有機的変形
-let MODE = 3;
+// 画面の物理的な長さ（mm）
+// iPhone 12 miniの発光領域の概算値
+const SCREEN_LENGTH = 124;
 
-// 最大角度
-const MAX_ANGLE = 30;
-
-// 等高線の間隔（px）
-const LINE_SPACING = 16;
+// 等高線の高さ間隔（mm）
+// 小さくすると線が密集する
+const HEIGHT_INTERVAL = 3;
 
 // 線の太さ（px）
 const LINE_WIDTH = 1;
 
-// 移動距離（画面高さに対する割合）
-const MOVE_RANGE = 0.5;
+// 水平付近の無反応範囲（度）
+const DEAD_ZONE = 0;
 
-// 伸縮の強さ
-const STRETCH = 0.8;
-
-// 有機的な歪みの強さ
-const DEFORMATION = 0.13;
-
-// 傾きによる変形量
-const DEFORM_SPEED = 2.1;
-
-// 曲線の滑らかさ
-const SEGMENTS = 120;
-
-// センサー設定
+// 傾きの取得軸
 const SENSOR_AXIS = "beta";
-const INVERT = false;
 
+// 水平位置のキャリブレーション（ms）
 const CALIBRATION_TIME = 1000;
 
 
@@ -146,10 +131,6 @@ let starting = false;
 
 let wakeLock = null;
 
-function clamp(value, min, max) {
-  return Math.max(min, Math.min(max, value));
-}
-
 
 // ====================================
 // 画面サイズ
@@ -158,7 +139,6 @@ function clamp(value, min, max) {
 function resize() {
 
   const dpr = window.devicePixelRatio || 1;
-
   const rect = canvas.getBoundingClientRect();
 
   width = rect.width;
@@ -176,17 +156,8 @@ window.addEventListener("resize", resize);
 
 
 // ====================================
-// 描画
+// 等高線の描画
 // ====================================
-
-// 画面の物理的な長さ（mm）
-const SCREEN_LENGTH = 131;
-
-// 等高線の高さ間隔（mm）
-const HEIGHT_INTERVAL = 3;
-
-// 線の太さ（px）
-const LINE_WIDTH = 1;
 
 function draw(angle) {
 
@@ -194,19 +165,25 @@ function draw(angle) {
   ctx.fillStyle = "#000000";
   ctx.fillRect(0, 0, width, height);
 
-  // 傾斜角度をラジアンに変換
+  if (width <= 0 || height <= 0) return;
+
+  // 水平付近では描画しない
+  if (Math.abs(angle) <= DEAD_ZONE) return;
+
+  // 角度をラジアンに変換
   const rad = angle * Math.PI / 180;
 
-  // 傾斜による高さの変化
+  // 斜面の高さ変化率
   const slope = Math.abs(Math.sin(rad));
 
-  // 水平時は描画しない
+  // 完全に水平なら線なし
   if (slope < 0.00001) return;
 
-  // 実際の等高線間隔を計算
-  const spacingMM = HEIGHT_INTERVAL / slope;
+  // 斜面上の等高線間隔（mm）
+  const spacingMM =
+    HEIGHT_INTERVAL / slope;
 
-  // mmから画面上のpxへ変換
+  // mmから画面上のpxに変換
   const spacing =
     spacingMM / SCREEN_LENGTH * height;
 
@@ -217,16 +194,20 @@ function draw(angle) {
 
   ctx.beginPath();
 
-  // 中央を基準に上下へ等高線を描画
+  // 画面中央を基準として
+  // 上下対称に等高線を描く
+
   for (
     let d = spacing / 2;
     d <= height / 2;
     d += spacing
   ) {
 
+    // 上側の等高線
     ctx.moveTo(0, center - d);
     ctx.lineTo(width, center - d);
 
+    // 下側の等高線
     ctx.moveTo(0, center + d);
     ctx.lineTo(width, center + d);
   }
@@ -234,133 +215,7 @@ function draw(angle) {
   ctx.stroke();
 }
 
-    // ==================================
-    // MODE 1：等高線の移動
-    // ==================================
-
-    if (MODE === 1) {
-
-      const y =
-        cy + t * height * MOVE_RANGE;
-
-      ctx.moveTo(cx + radius, y);
-
-      ctx.arc(
-        cx,
-        y,
-        radius,
-        0,
-        Math.PI * 2
-      );
-    }
-
-
-    // ==================================
-    // MODE 2：等高線の伸縮
-    // ==================================
-
-    else if (MODE === 2) {
-
-      const stretch =
-        Math.exp(t * STRETCH);
-
-      ctx.moveTo(cx + radius, cy);
-
-      ctx.ellipse(
-        cx,
-        cy,
-        radius,
-        radius * stretch,
-        0,
-        0,
-        Math.PI * 2
-      );
-    }
-
-
-    // ==================================
-    // MODE 3：有機的な等高線
-    // ==================================
-
-    else if (MODE === 3) {
-
-      const centerY =
-        cy + t * height * 0.18;
-
-      for (let j = 0; j <= SEGMENTS; j++) {
-
-        const theta =
-          j / SEGMENTS * Math.PI * 2;
-
-        // 傾きに応じた有機的な歪み
-        const wave1 =
-          Math.sin(
-            theta * 3
-            + radius * 0.0085
-            + t * DEFORM_SPEED
-          ) * DEFORMATION;
-
-        const wave2 =
-          Math.cos(
-            theta * 5
-            - t * DEFORM_SPEED * 0.85
-          ) * 0.08;
-
-        const r =
-          radius * (1 + wave1 + wave2);
-
-        const x =
-          cx + Math.cos(theta) * r;
-
-        const y =
-          centerY
-          + Math.sin(theta) * r * 1.2;
-
-        if (j === 0) {
-
-          ctx.moveTo(x, y);
-
-        } else {
-
-          ctx.lineTo(x, y);
-        }
-      }
-
-      ctx.closePath();
-    }
-  }
-
-  ctx.stroke();
-}
-
 resize();
-
-
-// ====================================
-// ダブルタップでモード切り替え
-// ====================================
-
-let lastTap = 0;
-
-canvas.addEventListener("pointerup", () => {
-
-  if (!calibrated) return;
-
-  const now = performance.now();
-
-  if (lastTap !== 0 && now - lastTap < 350) {
-
-    MODE = MODE % 3 + 1;
-
-    draw(currentAngle);
-
-    lastTap = 0;
-
-  } else {
-
-    lastTap = now;
-  }
-});
 
 
 // ====================================
@@ -376,6 +231,7 @@ function handleOrientation(event) {
 
   if (!Number.isFinite(value)) return;
 
+  // 起動時の水平位置を記録
   if (!calibrated) {
 
     const now = performance.now();
@@ -388,15 +244,13 @@ function handleOrientation(event) {
     calibrationCount++;
 
     if (
-      now - calibrationStart >=
-      CALIBRATION_TIME
+      now - calibrationStart >= CALIBRATION_TIME
     ) {
 
       zeroAngle =
         calibrationSum / calibrationCount;
 
       calibrated = true;
-
       currentAngle = 0;
 
       draw(0);
@@ -407,16 +261,16 @@ function handleOrientation(event) {
     return;
   }
 
+  // 水平位置からの傾斜角度
   let angle = value - zeroAngle;
 
+  // 角度の折り返しに対応
   angle =
     ((angle + 180) % 360 + 360) % 360 - 180;
 
-  if (INVERT) angle *= -1;
-
   currentAngle = angle;
 
-  // 平滑化なし
+  // 傾きを直接描画に反映
   draw(angle);
 }
 
@@ -491,9 +345,7 @@ async function begin() {
 
       if (permission !== "granted") {
 
-        start.textContent =
-          "PERMISSION REQUIRED";
-
+        start.textContent = "PERMISSION REQUIRED";
         return;
       }
     }
@@ -534,7 +386,6 @@ async function begin() {
   } catch (error) {
 
     started = false;
-
     start.textContent = "TAP TO RETRY";
 
   } finally {
