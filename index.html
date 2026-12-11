@@ -22,7 +22,7 @@
 
   <meta name="theme-color" content="#000000">
 
-  <title>Overlap — Expanding Area</title>
+  <title>Overlap — Area</title>
 
   <style>
     * {
@@ -50,7 +50,10 @@
 
     #area {
       position: absolute;
+      inset: 0;
       background: #fff;
+      transform-origin: top center;
+      transform: scaleY(0.5);
       will-change: transform;
       pointer-events: none;
     }
@@ -82,19 +85,15 @@
     // 設定
     // ==============================
 
-    const MAX_ANGLE = 20;
+    const MAX_ANGLE = 30;
 
     const AXIS = "beta";
-    const INVERT = false;
-
-    // x：横方向に伸縮
-    // y：縦方向に伸縮
-    const MOVE_AXIS = "y";
-
-    // 水平付近の無反応範囲
-    const DEAD_ZONE = 0;
+    const INVERT = true;
 
     const CALIBRATION_TIME = 1000;
+
+    // 白と黒の上下を反転
+    const FLIP_COLORS = false;
 
 
     // ==============================
@@ -114,73 +113,40 @@
     let calibrated = false;
     let started = false;
     let starting = false;
-
     let wakeLock = null;
 
     function clamp(value, min, max) {
       return Math.max(min, Math.min(max, value));
     }
 
+    if (FLIP_COLORS) {
+      document.body.style.backgroundColor = "#fff";
+      area.style.backgroundColor = "#000";
+    }
+
 
     // ==============================
-    // 面の伸縮
+    // 面積の変化
     // ==============================
 
     function draw(angle) {
 
-      const magnitude = clamp(
-        (Math.abs(angle) - DEAD_ZONE) /
-        (MAX_ANGLE - DEAD_ZONE),
-        0,
+      const normalized = clamp(
+        angle / MAX_ANGLE,
+        -1,
         1
       );
 
-      const t = magnitude * Math.sign(angle);
+      // -30° ～ +30° を
+      // 面積比 0 ～ 1 に変換
 
-      if (MOVE_AXIS === "x") {
+      const ratio = (normalized + 1) / 2;
 
-        // 中央の縦線を起点に左右へ伸びる
-        area.style.transform = `scaleX(${t})`;
-
-      } else {
-
-        // 中央の横線を起点に上下へ伸びる
-        area.style.transform = `scaleY(${t})`;
-      }
+      area.style.transform =
+        `scaleY(${ratio})`;
     }
 
-
-    // ==============================
-    // 面の基準位置
-    // ==============================
-
-    function setupArea() {
-
-      if (MOVE_AXIS === "x") {
-
-        area.style.left = "50%";
-        area.style.top = "0";
-        area.style.width = "50%";
-        area.style.height = "100%";
-
-        area.style.transformOrigin =
-          "left center";
-
-      } else {
-
-        area.style.left = "0";
-        area.style.top = "50%";
-        area.style.width = "100%";
-        area.style.height = "50%";
-
-        area.style.transformOrigin =
-          "center top";
-      }
-
-      draw(currentAngle);
-    }
-
-    setupArea();
+    draw(0);
 
 
     // ==============================
@@ -195,6 +161,8 @@
           : event.gamma;
 
       if (!Number.isFinite(value)) return;
+
+      // 起動時の水平位置を記録
 
       if (!calibrated) {
 
@@ -216,10 +184,8 @@
             calibrationSum / calibrationCount;
 
           calibrated = true;
-          currentAngle = 0;
 
           draw(0);
-
           start.style.display = "none";
         }
 
@@ -235,6 +201,7 @@
 
       currentAngle = angle;
 
+      // 傾きを直接面積に反映
       draw(angle);
     }
 
@@ -342,6 +309,7 @@
             );
 
             started = false;
+
             start.textContent = "TAP TO RETRY";
           }
 
