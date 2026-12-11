@@ -22,7 +22,7 @@
 
   <meta name="theme-color" content="#000000">
 
-  <title>Overlap — Light Wave</title>
+  <title>Overlap — Expanding Area</title>
 
   <style>
     * {
@@ -48,10 +48,9 @@
       inset: 0;
     }
 
-    #light {
+    #area {
       position: absolute;
-      top: 0;
-      left: 0;
+      background: #fff;
       will-change: transform;
       pointer-events: none;
     }
@@ -74,7 +73,7 @@
 
 <body>
 
-  <div id="light"></div>
+  <div id="area"></div>
   <div id="start">TAP TO START</div>
 
   <script>
@@ -83,22 +82,17 @@
     // 設定
     // ==============================
 
-    // 光が出現し始める角度
-    const START_ANGLE = 5;
-
-    // 光が反対側に完全に消える角度
     const MAX_ANGLE = 20;
-
-    // グラデーションの幅
-    // 1.0 = 画面幅の100%
-    const LIGHT_WIDTH = 1.0;
 
     const AXIS = "beta";
     const INVERT = true;
 
-    // x：横方向
-    // y：縦方向
+    // x：横方向に伸縮
+    // y：縦方向に伸縮
     const MOVE_AXIS = "x";
+
+    // 水平付近の無反応範囲
+    const DEAD_ZONE = 0;
 
     const CALIBRATION_TIME = 1000;
 
@@ -107,12 +101,8 @@
     // 初期化
     // ==============================
 
-    const light = document.getElementById("light");
+    const area = document.getElementById("area");
     const start = document.getElementById("start");
-
-    let width = 0;
-    let height = 0;
-    let lightWidth = 0;
 
     let zeroAngle = 0;
     let currentAngle = 0;
@@ -127,88 +117,70 @@
 
     let wakeLock = null;
 
+    function clamp(value, min, max) {
+      return Math.max(min, Math.min(max, value));
+    }
+
 
     // ==============================
-    // グラデーションの位置
+    // 面の伸縮
     // ==============================
 
     function draw(angle) {
 
-      const t = Math.min(
-        (Math.abs(angle) - START_ANGLE) /
-        (MAX_ANGLE - START_ANGLE),
+      const magnitude = clamp(
+        (Math.abs(angle) - DEAD_ZONE) /
+        (MAX_ANGLE - DEAD_ZONE),
+        0,
         1
       );
 
-      const screenLength =
-        MOVE_AXIS === "x" ? width : height;
-
-      const distance =
-        screenLength + lightWidth;
-
-      const position = angle >= 0
-        ? -lightWidth + t * distance
-        : screenLength - t * distance;
-
-      let x = 0;
-      let y = 0;
+      const t = magnitude * Math.sign(angle);
 
       if (MOVE_AXIS === "x") {
-        x = position;
-      } else {
-        y = position;
-      }
 
-      light.style.transform =
-        `translate3d(${x}px, ${y}px, 0)`;
+        // 中央の縦線を起点に左右へ伸びる
+        area.style.transform = `scaleX(${t})`;
+
+      } else {
+
+        // 中央の横線を起点に上下へ伸びる
+        area.style.transform = `scaleY(${t})`;
+      }
     }
 
 
     // ==============================
-    // 画面サイズ・グラデーション
+    // 面の基準位置
     // ==============================
 
-    function resize() {
+    function setupArea() {
 
-      width = document.body.clientWidth;
-      height = document.body.clientHeight;
+      if (MOVE_AXIS === "x") {
 
-      const horizontal = MOVE_AXIS === "x";
+        area.style.left = "50%";
+        area.style.top = "0";
+        area.style.width = "50%";
+        area.style.height = "100%";
 
-      lightWidth =
-        (horizontal ? width : height)
-        * LIGHT_WIDTH;
+        area.style.transformOrigin =
+          "left center";
 
-      light.style.width =
-        `${horizontal ? lightWidth : width}px`;
+      } else {
 
-      light.style.height =
-        `${horizontal ? height : lightWidth}px`;
+        area.style.left = "0";
+        area.style.top = "50%";
+        area.style.width = "100%";
+        area.style.height = "50%";
 
-      const direction =
-        horizontal ? "90deg" : "180deg";
-
-      light.style.background = `
-        linear-gradient(
-          ${direction},
-          #000000 0%,
-          #080808 10%,
-          #404040 25%,
-          #b0b0b0 40%,
-          #ffffff 50%,
-          #b0b0b0 60%,
-          #404040 75%,
-          #080808 90%,
-          #000000 100%
-        )
-      `;
+        area.style.transformOrigin =
+          "center top";
+      }
 
       draw(currentAngle);
     }
 
-    window.addEventListener("resize", resize);
-
-    resize();
+    setupArea();
 
 
     // ==============================
@@ -370,7 +342,6 @@
             );
 
             started = false;
-
             start.textContent = "TAP TO RETRY";
           }
 
