@@ -214,23 +214,15 @@
     // MODE 2 : 色相グラデーション
     // ==============================
 
-    function updateHue(angle) {
+function updateHue(angle) {
 
-      // -45° ～ +45° を 0 ～ 1 に変換
-      const t = clamp(
-        (angle + MAX_ANGLE) /
-        (MAX_ANGLE * 2),
-        0,
-        1
-      );
+  angle = clamp(angle, -30, 30);
 
-      const hue =
-        HUE_START +
-        (HUE_END - HUE_START) * t;
+  const hue = 240 + angle * 2;
 
-      screen.style.backgroundColor =
-        `hsl(${hue}, ${SATURATION}%, ${COLOR_LIGHTNESS}%)`;
-    }
+  screen.style.backgroundColor =
+    `hsl(${hue}, 100%, 50%)`;
+}
 
 
     // ==============================
