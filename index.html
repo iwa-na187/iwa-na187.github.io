@@ -22,7 +22,7 @@
 
   <meta name="theme-color" content="#000000">
 
-  <title>Overlap — Cross Ball</title>
+  <title>Overlap — Light Wave</title>
 
   <style>
     * {
@@ -48,12 +48,10 @@
       inset: 0;
     }
 
-    #ball {
+    #light {
       position: absolute;
-      top: 50%;
+      top: 0;
       left: 0;
-      background: #fff;
-      border-radius: 50%;
       will-change: transform;
       pointer-events: none;
     }
@@ -76,7 +74,7 @@
 
 <body>
 
-  <div id="ball"></div>
+  <div id="light"></div>
   <div id="start">TAP TO START</div>
 
   <script>
@@ -85,15 +83,17 @@
     // 設定
     // ==============================
 
+    // 光が出現し始める角度
+    const START_ANGLE = 5;
+
+    // 光が反対側に完全に消える角度
     const MAX_ANGLE = 20;
 
-    // 球の直径：画面幅に対する比率
-    const BALL_SIZE = 0.3;
+    // グラデーションの幅
+    // 1.0 = 画面幅の100%
+    const LIGHT_WIDTH = 1.0;
 
-    // 傾きを検知する軸
     const AXIS = "beta";
-
-    // 移動方向の反転
     const INVERT = true;
 
     // x：横方向
@@ -107,12 +107,12 @@
     // 初期化
     // ==============================
 
-    const ball = document.getElementById("ball");
+    const light = document.getElementById("light");
     const start = document.getElementById("start");
 
     let width = 0;
     let height = 0;
-    let diameter = 0;
+    let lightWidth = 0;
 
     let zeroAngle = 0;
     let currentAngle = 0;
@@ -127,56 +127,45 @@
 
     let wakeLock = null;
 
-    function clamp(value, min, max) {
-      return Math.max(min, Math.min(max, value));
+
+    // ==============================
+    // グラデーションの位置
+    // ==============================
+
+    function draw(angle) {
+
+      const t = Math.min(
+        (Math.abs(angle) - START_ANGLE) /
+        (MAX_ANGLE - START_ANGLE),
+        1
+      );
+
+      const screenLength =
+        MOVE_AXIS === "x" ? width : height;
+
+      const distance =
+        screenLength + lightWidth;
+
+      const position = angle >= 0
+        ? -lightWidth + t * distance
+        : screenLength - t * distance;
+
+      let x = 0;
+      let y = 0;
+
+      if (MOVE_AXIS === "x") {
+        x = position;
+      } else {
+        y = position;
+      }
+
+      light.style.transform =
+        `translate3d(${x}px, ${y}px, 0)`;
     }
 
 
     // ==============================
-    // 球の位置
-    // ==============================
-
-const START_ANGLE = 5;
-
-function draw(angle) {
-
-  const t = Math.min(
-    (Math.abs(angle) - START_ANGLE) /
-    (MAX_ANGLE - START_ANGLE),
-    1
-  );
-
-  const radius = diameter / 2;
-
-  let x = width / 2;
-  let y = height / 2;
-
-  if (MOVE_AXIS === "x") {
-
-    const distance = width + diameter;
-
-    x = angle >= 0
-      ? -radius + t * distance
-      : width + radius - t * distance;
-
-  } else {
-
-    const distance = height + diameter;
-
-    y = angle >= 0
-      ? -radius + t * distance
-      : height + radius - t * distance;
-  }
-
-  ball.style.transform =
-    `translate3d(
-      ${x - radius}px,
-      ${y - radius}px,
-      0
-    )`;
-}
-    // ==============================
-    // 画面サイズ
+    // 画面サイズ・グラデーション
     // ==============================
 
     function resize() {
@@ -184,14 +173,35 @@ function draw(angle) {
       width = document.body.clientWidth;
       height = document.body.clientHeight;
 
-      diameter =
-        Math.min(width, height) * BALL_SIZE;
+      const horizontal = MOVE_AXIS === "x";
 
-      ball.style.width = `${diameter}px`;
-      ball.style.height = `${diameter}px`;
+      lightWidth =
+        (horizontal ? width : height)
+        * LIGHT_WIDTH;
 
-      ball.style.top = "0";
-      ball.style.left = "0";
+      light.style.width =
+        `${horizontal ? lightWidth : width}px`;
+
+      light.style.height =
+        `${horizontal ? height : lightWidth}px`;
+
+      const direction =
+        horizontal ? "90deg" : "180deg";
+
+      light.style.background = `
+        linear-gradient(
+          ${direction},
+          #000000 0%,
+          #080808 10%,
+          #404040 25%,
+          #b0b0b0 40%,
+          #ffffff 50%,
+          #b0b0b0 60%,
+          #404040 75%,
+          #080808 90%,
+          #000000 100%
+        )
+      `;
 
       draw(currentAngle);
     }
@@ -234,6 +244,7 @@ function draw(angle) {
             calibrationSum / calibrationCount;
 
           calibrated = true;
+          currentAngle = 0;
 
           draw(0);
 
@@ -252,7 +263,6 @@ function draw(angle) {
 
       currentAngle = angle;
 
-      // 傾きを直接位置に反映
       draw(angle);
     }
 
