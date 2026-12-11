@@ -136,11 +136,13 @@
     // 球の位置
     // ==============================
 
+const START_ANGLE = 5;
+
 function draw(angle) {
 
-  const t = clamp(
-    angle / MAX_ANGLE,
-    -1,
+  const t = Math.min(
+    (Math.abs(angle) - START_ANGLE) /
+    (MAX_ANGLE - START_ANGLE),
     1
   );
 
@@ -151,13 +153,19 @@ function draw(angle) {
 
   if (MOVE_AXIS === "x") {
 
-    x = width / 2
-      + t * (width / 2 + radius);
+    const distance = width + diameter;
+
+    x = angle >= 0
+      ? -radius + t * distance
+      : width + radius - t * distance;
 
   } else {
 
-    y = height / 2
-      + t * (height / 2 + radius);
+    const distance = height + diameter;
+
+    y = angle >= 0
+      ? -radius + t * distance
+      : height + radius - t * distance;
   }
 
   ball.style.transform =
