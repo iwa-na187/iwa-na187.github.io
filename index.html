@@ -179,37 +179,60 @@ window.addEventListener("resize", resize);
 // 描画
 // ====================================
 
-function draw(angle) {
+// 画面の物理的な長さ（mm）
+const SCREEN_LENGTH = 131;
 
-  const t = clamp(
-    angle / MAX_ANGLE,
-    -1,
-    1
-  );
+// 等高線の高さ間隔（mm）
+const HEIGHT_INTERVAL = 3;
+
+// 線の太さ（px）
+const LINE_WIDTH = 1;
+
+function draw(angle) {
 
   // 黒背景
   ctx.fillStyle = "#000000";
   ctx.fillRect(0, 0, width, height);
 
+  // 傾斜角度をラジアンに変換
+  const rad = angle * Math.PI / 180;
+
+  // 傾斜による高さの変化
+  const slope = Math.abs(Math.sin(rad));
+
+  // 水平時は描画しない
+  if (slope < 0.00001) return;
+
+  // 実際の等高線間隔を計算
+  const spacingMM = HEIGHT_INTERVAL / slope;
+
+  // mmから画面上のpxへ変換
+  const spacing =
+    spacingMM / SCREEN_LENGTH * height;
+
+  const center = height / 2;
+
   ctx.strokeStyle = "#ffffff";
   ctx.lineWidth = LINE_WIDTH;
-  ctx.lineJoin = "round";
-
-  const cx = width / 2;
-  const cy = height / 2;
-
-  const maxRadius =
-    Math.hypot(width, height) * 1.5;
-
-  const count =
-    Math.ceil(maxRadius / LINE_SPACING);
 
   ctx.beginPath();
 
-  for (let i = 1; i <= count; i++) {
+  // 中央を基準に上下へ等高線を描画
+  for (
+    let d = spacing / 2;
+    d <= height / 2;
+    d += spacing
+  ) {
 
-    const radius = i * LINE_SPACING;
+    ctx.moveTo(0, center - d);
+    ctx.lineTo(width, center - d);
 
+    ctx.moveTo(0, center + d);
+    ctx.lineTo(width, center + d);
+  }
+
+  ctx.stroke();
+}
 
     // ==================================
     // MODE 1：等高線の移動
