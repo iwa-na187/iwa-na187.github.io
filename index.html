@@ -18,7 +18,7 @@
         content="black-translucent">
   <meta name="theme-color" content="#000000">
 
-  <title>Overlap - Ball Experiment</title>
+  <title>Overlap - Direct Motion</title>
 
   <style>
     * {
@@ -75,43 +75,28 @@
 <script>
 
 // ====================================
-// パラメータ
+// 設定
 // ====================================
 
 // ボールの半径（px）
 const BALL_RADIUS = 16;
 
-// 重力の強さ（px/s²）
-const GRAVITY = 1800;
-
-// 摩擦・減速の強さ（1/s）
-const FRICTION = 0.7;
-
-// 壁に衝突したときの反発係数
-const BOUNCE = 0.35;
-
-// 最大傾斜角度
+// 画面端に到達する角度
 const MAX_ANGLE = 45;
 
-// 水平付近の不感帯
-const DEAD_ZONE = 0.5;
-
-// センサーの平滑化時間（秒）
-const SMOOTHING = 0.06;
-
-// キャリブレーション時間（ms）
-const CALIBRATION_TIME = 1000;
-
-// 傾きを取得する軸
+// 傾きの取得軸
 const SENSOR_AXIS = "beta";
 
-// ボールの移動方向
-// "y" = 画面の上下
-// "x" = 画面の左右
+// 移動方向
+// "y" = 上下
+// "x" = 左右
 const MOVE_AXIS = "y";
 
-// 移動方向を反転
+// 方向の反転
 const INVERT = false;
+
+// 水平位置のキャリブレーション（ms）
+const CALIBRATION_TIME = 1000;
 
 
 // ====================================
@@ -125,12 +110,8 @@ const start = document.getElementById("start");
 let width = 0;
 let height = 0;
 
-let position = 0;
-let velocity = 0;
-
-let rawAngle = 0;
-let filteredAngle = 0;
 let zeroAngle = 0;
+let currentAngle = 0;
 
 let calibrationSum = 0;
 let calibrationCount = 0;
@@ -138,33 +119,79 @@ let calibrationStart = null;
 
 let calibrated = false;
 let started = false;
-let lastTime = null;
 let wakeLock = null;
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
 }
 
-function getLength() {
-  return MOVE_AXIS === "x" ? width : height;
-}
-
 function resize() {
   const dpr = window.devicePixelRatio || 1;
+  const rect = canvas.getBoundingClientRect();
 
-  width = window.innerWidth;
-  height = window.innerHeight;
+  width = rect.width;
+  height = rect.height;
 
   canvas.width = Math.round(width * dpr);
   canvas.height = Math.round(height * dpr);
 
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-  position = getLength() / 2;
-  velocity = 0;
+  draw(currentAngle);
 }
 
 window.addEventListener("resize", resize);
+
+
+// ====================================
+// 描画
+// ====================================
+
+function draw(angle) {
+
+  // 傾きを -1 ～ +1 に変換
+  const normalized = clamp(
+    angle / MAX_ANGLE,
+    -1,
+    1
+  );
+
+  let x = width / 2;
+  let y = height / 2;
+
+  // 傾きを位置に直接反映
+  if (MOVE_AXIS === "y") {
+
+    const range = height / 2 - BALL_RADIUS;
+
+    y += normalized * range;
+
+  } else {
+
+    const range = width / 2 - BALL_RADIUS;
+
+    x += normalized * range;
+  }
+
+  // 黒背景
+  ctx.fillStyle = "#000000";
+  ctx.fillRect(0, 0, width, height);
+
+  // 白いボール
+  ctx.beginPath();
+
+  ctx.arc(
+    x,
+    y,
+    BALL_RADIUS,
+    0,
+    Math.PI * 2
+  );
+
+  ctx.fillStyle = "#ffffff";
+  ctx.fill();
+}
+
 resize();
 
 
@@ -179,8 +206,6 @@ function handleOrientation(event) {
     : event.gamma;
 
   if (!Number.isFinite(value)) return;
-
-  rawAngle = value;
 
   // 起動時の水平位置を記録
   if (!calibrated) {
@@ -197,142 +222,32 @@ function handleOrientation(event) {
     if (
       now - calibrationStart >= CALIBRATION_TIME
     ) {
+
       zeroAngle =
         calibrationSum / calibrationCount;
 
       calibrated = true;
-      filteredAngle = 0;
+      start.style.display = "none";
     }
+
+    return;
   }
-}
 
-
-// ====================================
-// 物理演算
-// ====================================
-
-function updatePhysics(dt) {
-
-  let angle = rawAngle - zeroAngle;
+  // 水平位置からの角度
+  let angle = value - zeroAngle;
 
   // 角度の折り返しに対応
-  angle = ((angle + 180) % 360 + 360) % 360 - 180;
+  angle =
+    ((angle + 180) % 360 + 360) % 360 - 180;
 
-  if (INVERT) angle *= -1;
-
-  angle = clamp(
-    angle,
-    -MAX_ANGLE,
-    MAX_ANGLE
-  );
-
-  // センサーの微細な揺れを平滑化
-  const alpha =
-    1 - Math.exp(-dt / SMOOTHING);
-
-  filteredAngle +=
-    (angle - filteredAngle) * alpha;
-
-  let effectiveAngle = filteredAngle;
-
-  if (Math.abs(effectiveAngle) < DEAD_ZONE) {
-    effectiveAngle = 0;
+  if (INVERT) {
+    angle *= -1;
   }
 
-  // 傾斜面に沿った重力加速度
-  const radians =
-    effectiveAngle * Math.PI / 180;
+  currentAngle = angle;
 
-  const acceleration =
-    GRAVITY * Math.sin(radians);
-
-  // 加速度から速度を更新
-  velocity += acceleration * dt;
-
-  // 摩擦による減速
-  velocity *= Math.exp(-FRICTION * dt);
-
-  // 速度から位置を更新
-  position += velocity * dt;
-
-  // 画面端との衝突
-  const min = BALL_RADIUS;
-  const max = getLength() - BALL_RADIUS;
-
-  if (position < min) {
-    position = min;
-
-    if (velocity < 0) {
-      velocity *= -BOUNCE;
-    }
-  }
-
-  if (position > max) {
-    position = max;
-
-    if (velocity > 0) {
-      velocity *= -BOUNCE;
-    }
-  }
-}
-
-
-// ====================================
-// 描画
-// ====================================
-
-function draw() {
-
-  // 完全な黒背景
-  ctx.fillStyle = "#000000";
-  ctx.fillRect(0, 0, width, height);
-
-  const x = MOVE_AXIS === "x"
-    ? position
-    : width / 2;
-
-  const y = MOVE_AXIS === "y"
-    ? position
-    : height / 2;
-
-  // 白いボール
-  ctx.beginPath();
-  ctx.arc(
-    x,
-    y,
-    BALL_RADIUS,
-    0,
-    Math.PI * 2
-  );
-
-  ctx.fillStyle = "#ffffff";
-  ctx.fill();
-}
-
-
-// ====================================
-// アニメーション
-// ====================================
-
-function animate(now) {
-
-  const dt = lastTime === null
-    ? 1 / 60
-    : clamp(
-        (now - lastTime) / 1000,
-        0,
-        0.05
-      );
-
-  lastTime = now;
-
-  if (calibrated) {
-    updatePhysics(dt);
-  }
-
-  draw();
-
-  requestAnimationFrame(animate);
+  // 平滑化・物理演算なしで直接描画
+  draw(angle);
 }
 
 
@@ -342,10 +257,13 @@ function animate(now) {
 
 async function requestWakeLock() {
   try {
+
     if ("wakeLock" in navigator) {
+
       wakeLock =
         await navigator.wakeLock.request("screen");
     }
+
   } catch (error) {
     console.log(error);
   }
@@ -395,18 +313,34 @@ async function begin() {
 
     started = true;
 
+    start.textContent = "CALIBRATING";
+
     window.addEventListener(
       "deviceorientation",
       handleOrientation,
       true
     );
 
-    start.style.display = "none";
-
     requestWakeLock();
-    requestAnimationFrame(animate);
+
+    setTimeout(() => {
+      if (!calibrated) {
+        window.removeEventListener(
+          "deviceorientation",
+          handleOrientation,
+          true
+        );
+
+        calibrationStart = null;
+        calibrationSum = 0;
+        calibrationCount = 0;
+        started = false;
+        start.textContent = "TAP TO RETRY";
+      }
+    }, 4000);
 
   } catch (error) {
+
     started = false;
     start.textContent = "TAP TO RETRY";
   }
