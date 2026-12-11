@@ -22,7 +22,7 @@
 
   <meta name="theme-color" content="#000000">
 
-  <title>Overlap — Contour Lines</title>
+  <title>Overlap — Edge Contour</title>
 
   <style>
     * {
@@ -83,11 +83,9 @@
 // ====================================
 
 // 画面の物理的な長さ（mm）
-// iPhone 12 miniの発光領域の概算値
 const SCREEN_LENGTH = 124;
 
 // 等高線の高さ間隔（mm）
-// 小さくすると線が密集する
 const HEIGHT_INTERVAL = 3;
 
 // 線の太さ（px）
@@ -99,7 +97,10 @@ const DEAD_ZONE = 0;
 // 傾きの取得軸
 const SENSOR_AXIS = "beta";
 
-// 水平位置のキャリブレーション（ms）
+// 基準となる端の反転
+const INVERT = false;
+
+// キャリブレーション時間（ms）
 const CALIBRATION_TIME = 1000;
 
 
@@ -167,49 +168,54 @@ function draw(angle) {
 
   if (width <= 0 || height <= 0) return;
 
-  // 水平付近では描画しない
+  // 水平時は真っ黒
   if (Math.abs(angle) <= DEAD_ZONE) return;
 
-  // 角度をラジアンに変換
+  // 傾斜角度
   const rad = angle * Math.PI / 180;
 
   // 斜面の高さ変化率
   const slope = Math.abs(Math.sin(rad));
 
-  // 完全に水平なら線なし
   if (slope < 0.00001) return;
 
-  // 斜面上の等高線間隔（mm）
-  const spacingMM =
-    HEIGHT_INTERVAL / slope;
+  // 画面全体の物理的な高低差（mm）
+  const totalHeight = SCREEN_LENGTH * slope;
 
-  // mmから画面上のpxに変換
+  // 描画する等高線の本数
+  const count = Math.floor(
+    totalHeight / HEIGHT_INTERVAL
+  );
+
+  // 画面上での等高線間隔（px）
   const spacing =
-    spacingMM / SCREEN_LENGTH * height;
-
-  const center = height / 2;
+    HEIGHT_INTERVAL / totalHeight * height;
 
   ctx.strokeStyle = "#ffffff";
   ctx.lineWidth = LINE_WIDTH;
 
   ctx.beginPath();
 
-  // 画面中央を基準として
-  // 上下対称に等高線を描く
+  for (let i = 1; i <= count; i++) {
 
-  for (
-    let d = spacing / 2;
-    d <= height / 2;
-    d += spacing
-  ) {
+    const distance = i * spacing;
 
-    // 上側の等高線
-    ctx.moveTo(0, center - d);
-    ctx.lineTo(width, center - d);
+    let y;
 
-    // 下側の等高線
-    ctx.moveTo(0, center + d);
-    ctx.lineTo(width, center + d);
+    // 傾きによって基準となる端を変更
+    if (angle > 0) {
+
+      // 下端から上方向へ
+      y = height - distance;
+
+    } else {
+
+      // 上端から下方向へ
+      y = distance;
+    }
+
+    ctx.moveTo(0, y);
+    ctx.lineTo(width, y);
   }
 
   ctx.stroke();
@@ -261,16 +267,17 @@ function handleOrientation(event) {
     return;
   }
 
-  // 水平位置からの傾斜角度
   let angle = value - zeroAngle;
 
   // 角度の折り返しに対応
   angle =
     ((angle + 180) % 360 + 360) % 360 - 180;
 
+  if (INVERT) angle *= -1;
+
   currentAngle = angle;
 
-  // 傾きを直接描画に反映
+  // 平滑化なしで直接描画
   draw(angle);
 }
 
@@ -306,7 +313,6 @@ document.addEventListener(
       document.visibilityState === "visible" &&
       started
     ) {
-
       requestWakeLock();
     }
   }
