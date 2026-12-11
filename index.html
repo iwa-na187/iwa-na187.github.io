@@ -85,7 +85,7 @@
     // 設定
     // ==============================
 
-    const MAX_ANGLE = 30;
+    const MAX_ANGLE = 20;
 
     // 球の直径：画面幅に対する比率
     const BALL_SIZE = 0.3;
@@ -139,8 +139,8 @@
 function draw(angle) {
 
   const t = clamp(
-    Math.abs(angle) / MAX_ANGLE,
-    0,
+    angle / MAX_ANGLE,
+    -1,
     1
   );
 
@@ -151,19 +151,13 @@ function draw(angle) {
 
   if (MOVE_AXIS === "x") {
 
-    const distance = width + diameter;
-
-    x = angle >= 0
-      ? -radius + t * distance
-      : width + radius - t * distance;
+    x = width / 2
+      + t * (width / 2 + radius);
 
   } else {
 
-    const distance = height + diameter;
-
-    y = angle >= 0
-      ? -radius + t * distance
-      : height + radius - t * distance;
+    y = height / 2
+      + t * (height / 2 + radius);
   }
 
   ball.style.transform =
