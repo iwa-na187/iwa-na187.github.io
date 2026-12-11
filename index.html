@@ -136,36 +136,43 @@
     // 球の位置
     // ==============================
 
-    function draw(angle) {
+function draw(angle) {
 
-      const t = clamp(
-        angle / MAX_ANGLE,
-        -1,
-        1
-      );
+  const t = clamp(
+    Math.abs(angle) / MAX_ANGLE,
+    0,
+    1
+  );
 
-      let x = width / 2;
-      let y = height / 2;
+  const radius = diameter / 2;
 
-      if (MOVE_AXIS === "x") {
+  let x = width / 2;
+  let y = height / 2;
 
-        // 左端から右端まで移動
-        x = (t + 1) / 2 * width;
+  if (MOVE_AXIS === "x") {
 
-      } else {
+    const distance = width + diameter;
 
-        // 上端から下端まで移動
-        y = (t + 1) / 2 * height;
-      }
+    x = angle >= 0
+      ? -radius + t * distance
+      : width + radius - t * distance;
 
-      ball.style.transform =
-        `translate3d(
-          ${x - diameter / 2}px,
-          ${y - diameter / 2}px,
-          0
-        )`;
-    }
+  } else {
 
+    const distance = height + diameter;
+
+    y = angle >= 0
+      ? -radius + t * distance
+      : height + radius - t * distance;
+  }
+
+  ball.style.transform =
+    `translate3d(
+      ${x - radius}px,
+      ${y - radius}px,
+      0
+    )`;
+}
 
     // ==============================
     // 画面サイズ
