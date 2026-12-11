@@ -3,6 +3,7 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8">
+
   <meta name="viewport"
         content="width=device-width,
                  initial-scale=1,
@@ -12,13 +13,16 @@
 
   <meta name="apple-mobile-web-app-capable"
         content="yes">
+
   <meta name="mobile-web-app-capable"
         content="yes">
+
   <meta name="apple-mobile-web-app-status-bar-style"
         content="black-translucent">
+
   <meta name="theme-color" content="#000000">
 
-  <title>Overlap - Direct Motion</title>
+  <title>Overlap — Contour</title>
 
   <style>
     * {
@@ -78,24 +82,39 @@
 // 設定
 // ====================================
 
-// ボールの半径（px）
-const BALL_RADIUS = 25;
+// 1：移動
+// 2：伸縮
+// 3：有機的変形
+let MODE = 3;
 
-// 画面端に到達する角度
+// 最大角度
 const MAX_ANGLE = 30;
 
-// 傾きの取得軸
+// 等高線の間隔（px）
+const LINE_SPACING = 16;
+
+// 線の太さ（px）
+const LINE_WIDTH = 1;
+
+// 移動距離（画面高さに対する割合）
+const MOVE_RANGE = 0.5;
+
+// 伸縮の強さ
+const STRETCH = 0.8;
+
+// 有機的な歪みの強さ
+const DEFORMATION = 0.13;
+
+// 傾きによる変形量
+const DEFORM_SPEED = 2.1;
+
+// 曲線の滑らかさ
+const SEGMENTS = 120;
+
+// センサー設定
 const SENSOR_AXIS = "beta";
-
-// 移動方向
-// "y" = 上下
-// "x" = 左右
-const MOVE_AXIS = "y";
-
-// 方向の反転
 const INVERT = false;
 
-// 水平位置のキャリブレーション（ms）
 const CALIBRATION_TIME = 1000;
 
 
@@ -104,7 +123,11 @@ const CALIBRATION_TIME = 1000;
 // ====================================
 
 const canvas = document.getElementById("canvas");
-const ctx = canvas.getContext("2d");
+
+const ctx = canvas.getContext("2d", {
+  alpha: false
+});
+
 const start = document.getElementById("start");
 
 let width = 0;
@@ -119,14 +142,23 @@ let calibrationStart = null;
 
 let calibrated = false;
 let started = false;
+let starting = false;
+
 let wakeLock = null;
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
 }
 
+
+// ====================================
+// 画面サイズ
+// ====================================
+
 function resize() {
+
   const dpr = window.devicePixelRatio || 1;
+
   const rect = canvas.getBoundingClientRect();
 
   width = rect.width;
@@ -149,48 +181,163 @@ window.addEventListener("resize", resize);
 
 function draw(angle) {
 
-  const normalized = clamp(
+  const t = clamp(
     angle / MAX_ANGLE,
     -1,
     1
   );
 
-  let x = width / 2;
-  let y = height / 2;
-
-  if (MOVE_AXIS === "y") {
-
-    const range = height / 2 + BALL_RADIUS;
-
-    y += normalized * range;
-
-  } else {
-
-    const range = width / 2 + BALL_RADIUS;
-
-    x += normalized * range;
-  }
-
   // 黒背景
   ctx.fillStyle = "#000000";
   ctx.fillRect(0, 0, width, height);
 
-  // 白いボール
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = LINE_WIDTH;
+  ctx.lineJoin = "round";
+
+  const cx = width / 2;
+  const cy = height / 2;
+
+  const maxRadius =
+    Math.hypot(width, height) * 1.5;
+
+  const count =
+    Math.ceil(maxRadius / LINE_SPACING);
+
   ctx.beginPath();
 
-  ctx.arc(
-    x,
-    y,
-    BALL_RADIUS,
-    0,
-    Math.PI * 2
-  );
+  for (let i = 1; i <= count; i++) {
 
-  ctx.fillStyle = "#ffffff";
-  ctx.fill();
+    const radius = i * LINE_SPACING;
+
+
+    // ==================================
+    // MODE 1：等高線の移動
+    // ==================================
+
+    if (MODE === 1) {
+
+      const y =
+        cy + t * height * MOVE_RANGE;
+
+      ctx.moveTo(cx + radius, y);
+
+      ctx.arc(
+        cx,
+        y,
+        radius,
+        0,
+        Math.PI * 2
+      );
+    }
+
+
+    // ==================================
+    // MODE 2：等高線の伸縮
+    // ==================================
+
+    else if (MODE === 2) {
+
+      const stretch =
+        Math.exp(t * STRETCH);
+
+      ctx.moveTo(cx + radius, cy);
+
+      ctx.ellipse(
+        cx,
+        cy,
+        radius,
+        radius * stretch,
+        0,
+        0,
+        Math.PI * 2
+      );
+    }
+
+
+    // ==================================
+    // MODE 3：有機的な等高線
+    // ==================================
+
+    else if (MODE === 3) {
+
+      const centerY =
+        cy + t * height * 0.18;
+
+      for (let j = 0; j <= SEGMENTS; j++) {
+
+        const theta =
+          j / SEGMENTS * Math.PI * 2;
+
+        // 傾きに応じた有機的な歪み
+        const wave1 =
+          Math.sin(
+            theta * 3
+            + radius * 0.0085
+            + t * DEFORM_SPEED
+          ) * DEFORMATION;
+
+        const wave2 =
+          Math.cos(
+            theta * 5
+            - t * DEFORM_SPEED * 0.85
+          ) * 0.08;
+
+        const r =
+          radius * (1 + wave1 + wave2);
+
+        const x =
+          cx + Math.cos(theta) * r;
+
+        const y =
+          centerY
+          + Math.sin(theta) * r * 1.2;
+
+        if (j === 0) {
+
+          ctx.moveTo(x, y);
+
+        } else {
+
+          ctx.lineTo(x, y);
+        }
+      }
+
+      ctx.closePath();
+    }
+  }
+
+  ctx.stroke();
 }
 
 resize();
+
+
+// ====================================
+// ダブルタップでモード切り替え
+// ====================================
+
+let lastTap = 0;
+
+canvas.addEventListener("pointerup", () => {
+
+  if (!calibrated) return;
+
+  const now = performance.now();
+
+  if (lastTap !== 0 && now - lastTap < 350) {
+
+    MODE = MODE % 3 + 1;
+
+    draw(currentAngle);
+
+    lastTap = 0;
+
+  } else {
+
+    lastTap = now;
+  }
+});
 
 
 // ====================================
@@ -199,13 +346,13 @@ resize();
 
 function handleOrientation(event) {
 
-  const value = SENSOR_AXIS === "beta"
-    ? event.beta
-    : event.gamma;
+  const value =
+    SENSOR_AXIS === "beta"
+      ? event.beta
+      : event.gamma;
 
   if (!Number.isFinite(value)) return;
 
-  // 起動時の水平位置を記録
   if (!calibrated) {
 
     const now = performance.now();
@@ -218,33 +365,35 @@ function handleOrientation(event) {
     calibrationCount++;
 
     if (
-      now - calibrationStart >= CALIBRATION_TIME
+      now - calibrationStart >=
+      CALIBRATION_TIME
     ) {
 
       zeroAngle =
         calibrationSum / calibrationCount;
 
       calibrated = true;
+
+      currentAngle = 0;
+
+      draw(0);
+
       start.style.display = "none";
     }
 
     return;
   }
 
-  // 水平位置からの角度
   let angle = value - zeroAngle;
 
-  // 角度の折り返しに対応
   angle =
     ((angle + 180) % 360 + 360) % 360 - 180;
 
-  if (INVERT) {
-    angle *= -1;
-  }
+  if (INVERT) angle *= -1;
 
   currentAngle = angle;
 
-  // 平滑化・物理演算なしで直接描画
+  // 平滑化なし
   draw(angle);
 }
 
@@ -254,9 +403,14 @@ function handleOrientation(event) {
 // ====================================
 
 async function requestWakeLock() {
+
   try {
 
     if ("wakeLock" in navigator) {
+
+      if (wakeLock && !wakeLock.released) {
+        return;
+      }
 
       wakeLock =
         await navigator.wakeLock.request("screen");
@@ -270,10 +424,12 @@ async function requestWakeLock() {
 document.addEventListener(
   "visibilitychange",
   () => {
+
     if (
       document.visibilityState === "visible" &&
       started
     ) {
+
       requestWakeLock();
     }
   }
@@ -286,11 +442,17 @@ document.addEventListener(
 
 async function begin() {
 
-  if (started) return;
+  if (started || starting) return;
+
+  starting = true;
 
   try {
 
-    if (typeof DeviceOrientationEvent === "undefined") {
+    if (
+      typeof DeviceOrientationEvent ===
+      "undefined"
+    ) {
+
       start.textContent = "SENSOR UNAVAILABLE";
       return;
     }
@@ -301,13 +463,21 @@ async function begin() {
     ) {
 
       const permission =
-        await DeviceOrientationEvent.requestPermission();
+        await DeviceOrientationEvent
+          .requestPermission();
 
       if (permission !== "granted") {
-        start.textContent = "PERMISSION REQUIRED";
+
+        start.textContent =
+          "PERMISSION REQUIRED";
+
         return;
       }
     }
+
+    calibrationStart = null;
+    calibrationSum = 0;
+    calibrationCount = 0;
 
     started = true;
 
@@ -322,25 +492,31 @@ async function begin() {
     requestWakeLock();
 
     setTimeout(() => {
+
       if (!calibrated) {
+
         window.removeEventListener(
           "deviceorientation",
           handleOrientation,
           true
         );
 
-        calibrationStart = null;
-        calibrationSum = 0;
-        calibrationCount = 0;
         started = false;
+
         start.textContent = "TAP TO RETRY";
       }
+
     }, 4000);
 
   } catch (error) {
 
     started = false;
+
     start.textContent = "TAP TO RETRY";
+
+  } finally {
+
+    starting = false;
   }
 }
 
