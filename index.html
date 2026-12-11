@@ -22,7 +22,7 @@
 
   <meta name="theme-color" content="#000000">
 
-  <title>Overlap — Area</title>
+  <title>Overlap — Sound</title>
 
   <style>
     * {
@@ -36,11 +36,12 @@
       width: 100%;
       height: 100%;
       margin: 0;
-      padding: 0;
       overflow: hidden;
       background: #000;
+      color: #fff;
       touch-action: none;
       overscroll-behavior: none;
+      font-family: sans-serif;
     }
 
     body {
@@ -48,60 +49,191 @@
       inset: 0;
     }
 
-    #area {
+    #menu {
       position: absolute;
       inset: 0;
-      background: #fff;
-      transform-origin: top center;
-      transform: scaleY(0.5);
-      will-change: transform;
-      pointer-events: none;
-    }
-
-    #start {
-      position: absolute;
-      inset: 0;
-      z-index: 10;
       display: flex;
+      flex-direction: column;
       align-items: center;
       justify-content: center;
+      gap: 12px;
       background: #000;
+    }
+
+    h1 {
+      font-size: 15px;
+      font-weight: normal;
+      letter-spacing: 0.2em;
+      margin-bottom: 20px;
+    }
+
+    button, select {
+      width: 220px;
+      padding: 14px;
+      background: #000;
+      color: #fff;
+      border: 1px solid #555;
+      border-radius: 4px;
+      font-size: 13px;
+      letter-spacing: 0.08em;
+    }
+
+    label {
+      margin-top: 10px;
+      color: #888;
+      font-size: 11px;
+      letter-spacing: 0.1em;
+    }
+
+    #message {
       color: #777;
-      font: 13px sans-serif;
-      letter-spacing: 0.15em;
-      cursor: pointer;
+      font-size: 11px;
+      letter-spacing: 0.1em;
+      margin-top: 12px;
     }
   </style>
 </head>
 
 <body>
 
-  <div id="area"></div>
-  <div id="start">TAP TO START</div>
+  <div id="menu">
+
+    <h1>OVERLAP — SOUND</h1>
+
+    <button data-mode="volume">
+      01 — VOLUME
+    </button>
+
+    <button data-mode="pitch">
+      02 — PITCH
+    </button>
+
+    <button data-mode="timbre">
+      03 — TIMBRE
+    </button>
+
+    <button data-mode="trigger">
+      04 — TRIGGER
+    </button>
+
+    <button data-mode="melody">
+      05 — MELODY
+    </button>
+
+    <label>PHONE NUMBER</label>
+
+    <select id="phone">
+      <option value="0">01</option>
+      <option value="1">02</option>
+      <option value="2">03</option>
+      <option value="3">04</option>
+      <option value="4">05</option>
+      <option value="5">06</option>
+      <option value="6">07</option>
+      <option value="7">08</option>
+      <option value="8">09</option>
+      <option value="9">10</option>
+    </select>
+
+    <div id="message">SELECT MODE</div>
+
+  </div>
 
   <script>
 
     // ==============================
-    // 設定
+    // 共通設定
     // ==============================
 
     const MAX_ANGLE = 30;
 
     const AXIS = "beta";
-    const INVERT = true;
+    const INVERT = false;
 
     const CALIBRATION_TIME = 1000;
 
-    // 白と黒の上下を反転
-    const FLIP_COLORS = false;
+    // 全体の音量：0 ～ 1
+    const MASTER_VOLUME = 0.2;
+
+    // 基準周波数
+    const BASE_FREQUENCY = 220;
+
+    // 音の急変によるノイズを防ぐ
+    const AUDIO_SMOOTHING = 0.015;
+
+
+    // ==============================
+    // 01 : VOLUME
+    // ==============================
+
+    const VOLUME_MAX_ANGLE = 30;
+    const VOLUME_BLACK_ZONE = 1.5;
+    const VOLUME_GAMMA = 1.4;
+
+
+    // ==============================
+    // 02 : PITCH
+    // ==============================
+
+    // 最大傾斜時の音程変化
+    // 12 = 1オクターブ
+    const PITCH_RANGE = 12;
+
+    const PITCH_VOLUME = 0.5;
+
+
+    // ==============================
+    // 03 : TIMBRE
+    // ==============================
+
+    const TIMBRE_VOLUME = 0.5;
+
+    // ローパスフィルターの範囲
+    const FILTER_MIN = 220;
+    const FILTER_MAX = 3520;
+
+
+    // ==============================
+    // 04 / 05 : TRIGGER & MELODY
+    // ==============================
+
+    // この角度を超えると発音
+    const TRIGGER_ANGLE = 10;
+
+    // この角度まで戻ると再発音可能
+    const RESET_ANGLE = 4;
+
+    const TRIGGER_FREQUENCY = 523.25;
+
+    // 音の余韻（秒）
+    const NOTE_DURATION = 0.9;
+
+    // Cメジャーペンタトニック
+    // C3 D3 E3 G3 A3
+    // C4 D4 E4 G4 A4
+
+    const NOTES = [
+      48, 50, 52, 55, 57,
+      60, 62, 64, 67, 69
+    ];
 
 
     // ==============================
     // 初期化
     // ==============================
 
-    const area = document.getElementById("area");
-    const start = document.getElementById("start");
+    const menu = document.getElementById("menu");
+    const message = document.getElementById("message");
+    const phone = document.getElementById("phone");
+
+    let mode = "volume";
+
+    let audio = null;
+    let oscillator = null;
+    let oscillatorGain = null;
+    let filter = null;
+    let master = null;
+    let compressor = null;
 
     let zeroAngle = 0;
     let currentAngle = 0;
@@ -113,40 +245,360 @@
     let calibrated = false;
     let started = false;
     let starting = false;
+
+    let armed = true;
     let wakeLock = null;
+
+    const activeNotes = new Set();
 
     function clamp(value, min, max) {
       return Math.max(min, Math.min(max, value));
     }
 
-    if (FLIP_COLORS) {
-      document.body.style.backgroundColor = "#fff";
-      area.style.backgroundColor = "#000";
+    function midiToFrequency(note) {
+      return 440 * Math.pow(2, (note - 69) / 12);
     }
 
 
     // ==============================
-    // 面積の変化
+    // オーディオ初期化
     // ==============================
 
-    function draw(angle) {
+    function initAudio() {
 
-      const normalized = clamp(
+      if (audio) return;
+
+      const AudioContextClass =
+        window.AudioContext ||
+        window.webkitAudioContext;
+
+      if (!AudioContextClass) {
+        throw new Error("Audio unavailable");
+      }
+
+      audio = new AudioContextClass();
+
+      master = audio.createGain();
+      master.gain.value = 0;
+
+      compressor = audio.createDynamicsCompressor();
+
+      compressor.threshold.value = -12;
+      compressor.knee.value = 12;
+      compressor.ratio.value = 4;
+      compressor.attack.value = 0.003;
+      compressor.release.value = 0.15;
+
+      master.connect(compressor);
+      compressor.connect(audio.destination);
+
+      oscillator = audio.createOscillator();
+      oscillator.type = "sine";
+      oscillator.frequency.value = BASE_FREQUENCY;
+
+      oscillatorGain = audio.createGain();
+      oscillatorGain.gain.value = 0;
+
+      filter = audio.createBiquadFilter();
+      filter.type = "lowpass";
+      filter.frequency.value = 18000;
+      filter.Q.value = 0.5;
+
+      oscillator.connect(filter);
+      filter.connect(oscillatorGain);
+      oscillatorGain.connect(master);
+
+      oscillator.start();
+    }
+
+    function setAudioValue(parameter, value) {
+
+      const now = audio.currentTime;
+
+      parameter.cancelScheduledValues(now);
+
+      parameter.setTargetAtTime(
+        value,
+        now,
+        AUDIO_SMOOTHING
+      );
+    }
+
+
+    // ==============================
+    // 01 : 音量
+    // ==============================
+
+    function updateVolume(angle) {
+
+      const magnitude = Math.abs(angle);
+
+      const t = clamp(
+        (magnitude - VOLUME_BLACK_ZONE) /
+        (VOLUME_MAX_ANGLE - VOLUME_BLACK_ZONE),
+        0,
+        1
+      );
+
+      const volume = Math.pow(t, VOLUME_GAMMA);
+
+      setAudioValue(
+        oscillator.frequency,
+        BASE_FREQUENCY
+      );
+
+      setAudioValue(
+        oscillatorGain.gain,
+        volume
+      );
+    }
+
+
+    // ==============================
+    // 02 : 音程
+    // ==============================
+
+    function updatePitch(angle) {
+
+      const t = clamp(
         angle / MAX_ANGLE,
         -1,
         1
       );
 
-      // -30° ～ +30° を
-      // 面積比 0 ～ 1 に変換
+      const semitones = t * PITCH_RANGE;
 
-      const ratio = (normalized + 1) / 2;
+      const frequency =
+        BASE_FREQUENCY *
+        Math.pow(2, semitones / 12);
 
-      area.style.transform =
-        `scaleY(${ratio})`;
+      setAudioValue(
+        oscillator.frequency,
+        frequency
+      );
+
+      setAudioValue(
+        oscillatorGain.gain,
+        PITCH_VOLUME
+      );
     }
 
-    draw(0);
+
+    // ==============================
+    // 03 : 音色
+    // ==============================
+
+    function updateTimbre(angle) {
+
+      const t = clamp(
+        Math.abs(angle) / MAX_ANGLE,
+        0,
+        1
+      );
+
+      // フィルターを徐々に開く
+      // 傾くほど高次倍音が聞こえる
+
+      const cutoff =
+        FILTER_MIN *
+        Math.pow(
+          FILTER_MAX / FILTER_MIN,
+          t
+        );
+
+      setAudioValue(
+        filter.frequency,
+        cutoff
+      );
+
+      setAudioValue(
+        oscillatorGain.gain,
+        TIMBRE_VOLUME
+      );
+    }
+
+
+    // ==============================
+    // ベルのような音を生成
+    // ==============================
+
+    function playBell(frequency, strength = 1) {
+
+      if (!audio || audio.state !== "running") {
+        return;
+      }
+
+      const now = audio.currentTime;
+
+      // 過度な音の重なりを防ぐ
+      if (activeNotes.size >= 12) return;
+
+      // 基音と倍音を重ねる
+
+      const partials = [
+        { ratio: 1, level: 0.6, decay: 1.0 },
+        { ratio: 2, level: 0.18, decay: 0.6 },
+        { ratio: 3, level: 0.08, decay: 0.35 },
+        { ratio: 4, level: 0.03, decay: 0.2 }
+      ];
+
+      partials.forEach(partial => {
+
+        const osc = audio.createOscillator();
+        const gain = audio.createGain();
+
+        osc.type = "sine";
+
+        osc.frequency.value =
+          frequency * partial.ratio;
+
+        const duration =
+          NOTE_DURATION * partial.decay;
+
+        const peak = Math.max(
+          0.0001,
+          partial.level * strength
+        );
+
+        gain.gain.setValueAtTime(
+          0.0001,
+          now
+        );
+
+        // 柔らかい立ち上がり
+
+        gain.gain.exponentialRampToValueAtTime(
+          peak,
+          now + 0.008
+        );
+
+        // 自然に減衰
+
+        gain.gain.exponentialRampToValueAtTime(
+          0.0001,
+          now + duration
+        );
+
+        osc.connect(gain);
+        gain.connect(master);
+
+        activeNotes.add(osc);
+
+        osc.onended = () => {
+          activeNotes.delete(osc);
+          osc.disconnect();
+          gain.disconnect();
+        };
+
+        osc.start(now);
+        osc.stop(now + duration + 0.02);
+      });
+    }
+
+
+    // ==============================
+    // 04 : 発音
+    // 05 : 音階
+    // ==============================
+
+    function updateTrigger(angle) {
+
+      const magnitude = Math.abs(angle);
+
+      // 水平付近に戻ると再発音可能
+
+      if (magnitude <= RESET_ANGLE) {
+        armed = true;
+      }
+
+      if (
+        magnitude >= TRIGGER_ANGLE &&
+        armed
+      ) {
+
+        armed = false;
+
+        let frequency = TRIGGER_FREQUENCY;
+
+        if (mode === "melody") {
+
+          const index = Number(phone.value);
+
+          frequency =
+            midiToFrequency(NOTES[index]);
+        }
+
+        playBell(frequency);
+      }
+    }
+
+
+    // ==============================
+    // モード設定
+    // ==============================
+
+    function configureMode() {
+
+      setAudioValue(
+        oscillatorGain.gain,
+        0
+      );
+
+      setAudioValue(
+        oscillator.frequency,
+        BASE_FREQUENCY
+      );
+
+      oscillator.type =
+        mode === "timbre"
+          ? "sawtooth"
+          : "sine";
+
+      setAudioValue(
+        filter.frequency,
+        mode === "timbre"
+          ? FILTER_MIN
+          : 18000
+      );
+
+      armed = true;
+    }
+
+
+    // ==============================
+    // 音の更新
+    // ==============================
+
+    function updateSound(angle) {
+
+      if (!audio || !calibrated) return;
+
+      angle = clamp(
+        angle,
+        -MAX_ANGLE,
+        MAX_ANGLE
+      );
+
+      switch (mode) {
+
+        case "volume":
+          updateVolume(angle);
+          break;
+
+        case "pitch":
+          updatePitch(angle);
+          break;
+
+        case "timbre":
+          updateTimbre(angle);
+          break;
+
+        case "trigger":
+        case "melody":
+          updateTrigger(angle);
+          break;
+      }
+    }
 
 
     // ==============================
@@ -161,8 +613,6 @@
           : event.gamma;
 
       if (!Number.isFinite(value)) return;
-
-      // 起動時の水平位置を記録
 
       if (!calibrated) {
 
@@ -184,9 +634,18 @@
             calibrationSum / calibrationCount;
 
           calibrated = true;
+          currentAngle = 0;
 
-          draw(0);
-          start.style.display = "none";
+          configureMode();
+
+          setAudioValue(
+            master.gain,
+            MASTER_VOLUME
+          );
+
+          updateSound(0);
+
+          menu.style.display = "none";
         }
 
         return;
@@ -201,8 +660,7 @@
 
       currentAngle = angle;
 
-      // 傾きを直接面積に反映
-      draw(angle);
+      updateSound(angle);
     }
 
 
@@ -233,11 +691,106 @@
       "visibilitychange",
       () => {
 
-        if (
-          document.visibilityState === "visible" &&
-          started
-        ) {
+        if (document.visibilityState === "hidden") {
+
+          if (audio && master) {
+            setAudioValue(master.gain, 0);
+          }
+
+        } else if (started) {
+
           requestWakeLock();
+
+          if (audio && calibrated) {
+
+            audio.resume().then(() => {
+
+              if (started && calibrated) {
+                setAudioValue(
+                  master.gain,
+                  MASTER_VOLUME
+                );
+              }
+
+            }).catch(console.log);
+          }
+        }
+      }
+    );
+
+
+    // ==============================
+    // 停止・メニューに戻る
+    // ==============================
+
+    function stop() {
+
+      window.removeEventListener(
+        "deviceorientation",
+        handleOrientation,
+        true
+      );
+
+      if (audio) {
+
+        setAudioValue(master.gain, 0);
+        setAudioValue(oscillatorGain.gain, 0);
+
+        activeNotes.forEach(osc => {
+          try {
+            osc.stop();
+          } catch (error) {}
+        });
+
+        activeNotes.clear();
+      }
+
+      if (wakeLock) {
+        wakeLock.release().catch(console.log);
+        wakeLock = null;
+      }
+
+      started = false;
+      calibrated = false;
+
+      menu.style.display = "flex";
+      message.textContent = "SELECT MODE";
+    }
+
+
+    // ==============================
+    // ダブルタップでメニューに戻る
+    // ==============================
+
+    let lastTap = 0;
+
+    document.body.addEventListener(
+      "pointerup",
+      event => {
+
+        if (!started || !calibrated) return;
+
+        if (menu.contains(event.target)) return;
+
+        const now = performance.now();
+
+        if (
+          lastTap > 0 &&
+          now - lastTap < 300
+        ) {
+
+          stop();
+          lastTap = 0;
+
+        } else {
+
+          lastTap = now;
+
+          // iOSで音声が中断された場合に再開
+
+          if (audio && audio.state !== "running") {
+            audio.resume().catch(console.log);
+          }
         }
       }
     );
@@ -247,11 +800,17 @@
     // 起動
     // ==============================
 
-    async function begin() {
+    let session = 0;
+
+    async function begin(selectedMode) {
 
       if (started || starting) return;
 
       starting = true;
+
+      mode = selectedMode;
+
+      const currentSession = ++session;
 
       try {
 
@@ -260,35 +819,50 @@
           "undefined"
         ) {
 
-          start.textContent = "SENSOR UNAVAILABLE";
+          message.textContent =
+            "SENSOR UNAVAILABLE";
+
           return;
         }
+
+        // ユーザーのタップ中に音声を有効化
+
+        initAudio();
+
+        const audioReady = audio.resume();
+
+        // 同じタップ中にセンサー許可を要求
+
+        let permission = "granted";
 
         if (
           typeof DeviceOrientationEvent
             .requestPermission === "function"
         ) {
 
-          const permission =
+          permission =
             await DeviceOrientationEvent
               .requestPermission();
+        }
 
-          if (permission !== "granted") {
+        await audioReady;
 
-            start.textContent =
-              "PERMISSION REQUIRED";
+        if (permission !== "granted") {
 
-            return;
-          }
+          message.textContent =
+            "PERMISSION REQUIRED";
+
+          return;
         }
 
         calibrationSum = 0;
         calibrationCount = 0;
         calibrationStart = null;
 
+        calibrated = false;
         started = true;
 
-        start.textContent = "CALIBRATING";
+        message.textContent = "CALIBRATING";
 
         window.addEventListener(
           "deviceorientation",
@@ -300,25 +874,28 @@
 
         setTimeout(() => {
 
-          if (!calibrated) {
+          if (
+            currentSession === session &&
+            started &&
+            !calibrated
+          ) {
 
-            window.removeEventListener(
-              "deviceorientation",
-              handleOrientation,
-              true
-            );
+            stop();
 
-            started = false;
-
-            start.textContent = "TAP TO RETRY";
+            message.textContent =
+              "TAP TO RETRY";
           }
 
         }, 4000);
 
       } catch (error) {
 
-        started = false;
-        start.textContent = "TAP TO RETRY";
+        console.log(error);
+
+        stop();
+
+        message.textContent =
+          "TAP TO RETRY";
 
       } finally {
 
@@ -326,7 +903,18 @@
       }
     }
 
-    start.addEventListener("click", begin);
+
+    document
+      .querySelectorAll("[data-mode]")
+      .forEach(button => {
+
+        button.addEventListener(
+          "click",
+          () => {
+            begin(button.dataset.mode);
+          }
+        );
+      });
 
   </script>
 
